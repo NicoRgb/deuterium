@@ -15,6 +15,21 @@ ctest --preset debug
 The compiler is written in GNU C11. The native executable is available at `build/debug/deuterium`.
 For a Make based workflow, `make`, `make test`, and `make clean` are also available.
 
+## Command line
+
+```sh
+deuterium [options] <source.c>...
+```
+
+The compiler writes assembly to `a.out` by default. Use `-o FILE` or `--output FILE` to choose
+another destination, or pass `-o -` to write assembly to standard output. Multiple input files
+are compiled into one output stream. Diagnostics and progress messages go to standard error.
+
+Use `-v` or `--verbose` to show compilation phases, `--debug` for syntax trees, symbol tables,
+high-level IR, and detailed phase traces, and `-q` or `--quiet` to show errors only.
+`--log-level` accepts `quiet`, `normal`, `verbose`, or `debug`. `--help` and `--version` print
+command information and exit.
+
 ## Cross compilation
 
 The `linux-aarch64` preset cross compiles the compiler for 64-bit ARM Linux. Install the GNU
@@ -44,7 +59,8 @@ pointers, and a 120-column limit. Run `clang-format -i` on the files you change.
 
 The test executable reports each case and returns a failing exit code when any assertion fails.
 Tests cover lexer token classes, boundaries, positions, whitespace, diagnostics, token stream
-lookahead/checkpoints, and hash table insertion, collisions, deletion, resizing, and key hashing.
+lookahead/checkpoints, hash table operations, command-line parsing, and end-to-end CLI help,
+version, and compilation behavior.
 
 ## License
 

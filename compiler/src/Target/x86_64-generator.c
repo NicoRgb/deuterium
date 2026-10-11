@@ -2,6 +2,9 @@
 #include "strutils.h"
 #include "external/arena.h"
 
+#include <inttypes.h>
+#include <stdio.h>
+
 static Arena x86_64_asm_arena = {0};
 
 static void *asm_alloc(size_t size)
@@ -161,63 +164,69 @@ x86_64_module_t *x86_64_assembly_generate_module(ir_module_t *module)
     return res;
 }
 
-static void x86_64_assembly_print_instruction(x86_64_inst_t *inst)
+static void x86_64_assembly_print_instruction(FILE *stream, x86_64_inst_t *inst)
 {
     ASSERT(inst);
 
-    printf("\t");
+    fprintf(stream, "\t");
     switch (inst->instruction)
     {
     case INST_RET:
-        printf("ret ");
+        fprintf(stream, "ret");
         break;
     default:
         ASSERT(0);
     }
 
-    printf("\n");
+    fprintf(stream, "\n");
 }
 
-static void x86_64_assembly_print_label(x86_64_label_t *label)
+static void x86_64_assembly_print_label(FILE *stream, x86_64_label_t *label)
 {
     ASSERT(label);
 
-    printf(".%ld:\n", label->id);
+    fprintf(stream, ".%" PRIu64 ":\n", label->id);
     x86_64_inst_t *it;
     foreach (label->instructions, it)
     {
-        x86_64_assembly_print_instruction(it);
+        x86_64_assembly_print_instruction(stream, it);
     }
 }
 
-static void x86_64_assembly_print_function(x86_64_function_t *function)
+static void x86_64_assembly_print_function(FILE *stream, x86_64_function_t *function)
 {
     ASSERT(function);
 
-    printf("%s:\n", function->name);
+    fprintf(stream, "%s:\n", function->name);
 
     x86_64_label_t *it;
     foreach (function->labels, it)
     {
-        x86_64_assembly_print_label(it);
+        x86_64_assembly_print_label(stream, it);
     }
 }
 
-void x86_64_assembly_print_module(x86_64_module_t *module)
+static void x86_64_assembly_print_module(FILE *stream, x86_64_module_t *module)
 {
     ASSERT(module);
 
     x86_64_function_t *it;
     foreach (module->functions, it)
     {
-        x86_64_assembly_print_function(it);
-        printf("\n");
+        x86_64_assembly_print_function(stream, it);
+        fprintf(stream, "\n");
     }
+}
+
+void x86_64_assembly_print_to(FILE *stream, ir_module_t *module)
+{
+    ASSERT(stream);
+    x86_64_module_t *as = x86_64_assembly_generate_module(module);
+    x86_64_assembly_print_module(stream, as);
+    // TODO: free
 }
 
 void x86_64_assembly_print(ir_module_t *module)
 {
-    x86_64_module_t *as = x86_64_assembly_generate_module(module);
-    x86_64_assembly_print_module(as);
-    // TODO: free
+    x86_64_assembly_print_to(stdout, module);
 }

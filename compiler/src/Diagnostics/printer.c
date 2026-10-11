@@ -8,6 +8,15 @@
 #include <stdio.h>
 #include <stdbool.h>
 
+static FILE *g_printer_stream = NULL;
+
+#define printf(...) fprintf(g_printer_stream ? g_printer_stream : stdout, __VA_ARGS__)
+
+void printer_set_stream(FILE *stream)
+{
+    g_printer_stream = stream;
+}
+
 const char *AST_node_type_to_string(AST_node_type_t type)
 {
     switch (type)

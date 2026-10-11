@@ -2,6 +2,7 @@
 #include "array.h"
 #include "ansi.h"
 
+#include <stdio.h>
 #include <string.h>
 
 const char *g_filename;
@@ -118,31 +119,31 @@ void emit_errors(void)
 
         size_t line_number_width = digits(err->start.row + 1);
 
-        printf(ANSI_BOLD ANSI_RED "error:" ANSI_RESET " %s\n", err->message);
-        printf(ANSI_GRAY "  --> " ANSI_RESET "%s:%zu:%zu\n", g_filename, err->start.row + 1, err->start.col + 1);
-        printf(ANSI_GRAY "%*s |\n" ANSI_RESET, (int)(line_number_width + 2), "");
-        printf(ANSI_GRAY "%*zu | " ANSI_RESET, (int)line_number_width, err->start.row + 1);
+        fprintf(stderr, ANSI_BOLD ANSI_RED "error:" ANSI_RESET " %s\n", err->message);
+        fprintf(stderr, ANSI_GRAY "  --> " ANSI_RESET "%s:%zu:%zu\n", g_filename, err->start.row + 1, err->start.col + 1);
+        fprintf(stderr, ANSI_GRAY "%*s |\n" ANSI_RESET, (int)(line_number_width + 2), "");
+        fprintf(stderr, ANSI_GRAY "%*zu | " ANSI_RESET, (int)line_number_width, err->start.row + 1);
 
-        fwrite(line, 1, line_length, stdout);
-        putchar('\n');
+        fwrite(line, 1, line_length, stderr);
+        fputc('\n', stderr);
 
-        printf(ANSI_GRAY "%*s | " ANSI_RESET, (int)line_number_width, "");
+        fprintf(stderr, ANSI_GRAY "%*s | " ANSI_RESET, (int)line_number_width, "");
 
         for (size_t j = 0; j < start_column && j < line_length; j++)
         {
             if (line[j] == '\t')
-                putchar('\t');
+                fputc('\t', stderr);
             else
-                putchar(' ');
+                fputc(' ', stderr);
         }
 
-        printf(ANSI_BOLD ANSI_RED "^");
+        fprintf(stderr, ANSI_BOLD ANSI_RED "^");
 
         for (size_t j = 1; j < marker_length; j++)
-            putchar('~');
+            fputc('~', stderr);
 
-        printf(ANSI_RESET "\n");
-        printf(ANSI_GRAY "%*s |\n" ANSI_RESET, (int)(line_number_width + 2), "");
+        fprintf(stderr, ANSI_RESET "\n");
+        fprintf(stderr, ANSI_GRAY "%*s |\n" ANSI_RESET, (int)(line_number_width + 2), "");
     }
 }
 
