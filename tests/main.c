@@ -1,10 +1,4 @@
-int add(int a, int b)
+int main()
 {
-    return a + b;
-}
-
-int func(int n)
-{
-    int a = 5;
-    a = add(a, 3);
+    return 0;
 }

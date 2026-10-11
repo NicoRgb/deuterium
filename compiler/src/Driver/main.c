@@ -6,6 +6,7 @@
 #include "parser.h"
 #include "sema.h"
 #include "hlir.h"
+#include "asm.h"
 
 int config_initialized = 0;
 compiler_config_t g_config;
@@ -110,6 +111,10 @@ static int compile_unit(const char *filepath)
     ir_module_t *module = generate_high_level_ir(scope);
     log_info("high level intermediate representation:\n");
     print_hlir(module);
+    printf("\n");
+
+    log_info("final x86_64 assembly:\n");
+    x86_64_assembly_print(module);
 
     free_scopes();
     free(content);

@@ -1,0 +1,5 @@
+CompileFlags:
+  CompilationDatabase: build/debug
+  Add:
+    - -std=gnu11
+    - -Icompiler/include

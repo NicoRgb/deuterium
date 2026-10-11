@@ -11,8 +11,28 @@ array_t(token_t) forged_tokens = NULL_ARRAY;
 
 const char *g_text = NULL;
 
+static int token_has_owned_text(const token_t *token)
+{
+    return token->type >= TOKTYPE_IDENTIFIER && token->type <= TOKTYPE_KW_FOR;
+}
+
 void tokstream_init(const char *text)
 {
+    if (token_buffer)
+    {
+        for (size_t i = 0; i < array_size(token_buffer); ++i)
+        {
+            token_t *token = token_buffer[i];
+            if (token_has_owned_text(token))
+                free(token->text);
+            free(token);
+        }
+        array_free(token_buffer);
+    }
+
+    if (forged_tokens)
+        array_free(forged_tokens);
+
     g_text = text;
     token_head_index = 0;
     array_create(token_t *, token_buffer);
@@ -141,7 +161,7 @@ void tok_free(token_t *tok)
     }
 #endif
 
-    if (tok->type == TOKTYPE_IDENTIFIER || tok->type == TOKTYPE_INTLIT)
+    if (token_has_owned_text(tok))
         free(tok->text);
 
     free(tok);

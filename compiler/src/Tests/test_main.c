@@ -1,21 +1,16 @@
-#include <testing.h>
+#include "testing.h"
 
-#include "arguments.h"
-
-compiler_config_t g_config;
-
-compiler_config_t *get_global_config(void)
-{
-    g_config.mode = COMPILER_MODE_COMPILE;
-    g_config.verbosity = COMPILER_VERBOSITY_ALL;
-    g_config.outfile = NULL;
-    g_config.infiles = NULL_ARRAY;
-
-    return &g_config;
-}
+void register_lexer_tests(void);
+void register_tokstream_tests(void);
+void register_hashtable_tests(void);
 
 int main(void)
 {
-    run_tests();
+    register_lexer_tests();
+    register_tokstream_tests();
+    register_hashtable_tests();
+
+    int result = run_tests();
     free_tests();
+    return result;
 }

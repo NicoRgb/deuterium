@@ -1,13 +1,51 @@
 # deuterium
 
-A modular C compiler built from scratch
+A modular C compiler built from scratch as a hobby project and for the means of learning.
 
-# Overview
+## Build
 
-**deuterium** is a C compiler built from scratch as a hobby project and for the means of learning
+Requirements: CMake 3.21 or newer, Ninja, and a C11 compiler such as GCC or Clang.
 
-# License
+```sh
+cmake --preset debug
+cmake --build --preset debug
+ctest --preset debug
+```
 
-This project is currently licensed under the **MIT License**.
+The compiler is written in GNU C11. The native executable is available at `build/debug/deuterium`.
+For a Make based workflow, `make`, `make test`, and `make clean` are also available.
 
-See [`LICENSE`](LICENSE) for details.
+## Cross compilation
+
+The `linux-aarch64` preset cross compiles the compiler for 64-bit ARM Linux. Install the GNU
+AArch64 cross compiler (for example, `gcc-aarch64-linux-gnu` on Debian or Ubuntu), then run:
+
+```sh
+cmake --preset linux-aarch64
+cmake --build --preset linux-aarch64
+```
+
+The generated executable is in `build/linux-aarch64/deuterium`. Cross-built tests are compiled
+but should be run on the target system. To use a different target, pass a CMake toolchain file
+with `-DCMAKE_TOOLCHAIN_FILE=/path/to/toolchain.cmake`; the toolchain file should define the
+target system and cross compiler. Keep each target in a separate build directory.
+
+## clangd and formatting
+
+The root `.clangd` configuration uses the compile database produced by the `debug` preset.
+Configure that preset before opening the project with clangd so it can resolve the project's
+include paths and compiler flags. Cross builds produce their own database in
+`build/linux-aarch64/compile_commands.json`.
+
+The `.clang-format` file follows the source style: four spaces, Allman braces, right-aligned
+pointers, and a 120-column limit. Run `clang-format -i` on the files you change.
+
+## Tests
+
+The test executable reports each case and returns a failing exit code when any assertion fails.
+Tests cover lexer token classes, boundaries, positions, whitespace, diagnostics, token stream
+lookahead/checkpoints, and hash table insertion, collisions, deletion, resizing, and key hashing.
+
+## License
+
+This project is currently licensed under the **MIT License**. See [`LICENSE`](LICENSE) for details.
