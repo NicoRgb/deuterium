@@ -19,41 +19,6 @@ static void *asm_alloc(size_t size)
     return res;
 }
 
-typedef enum
-{
-    INST_RET
-} x86_64_inst_type_t;
-
-typedef struct
-{
-    x86_64_inst_type_t instruction;
-} x86_64_inst_t;
-
-typedef struct
-{
-    struct _x86_64_function *function;
-    static_array_t(x86_64_inst_t *) instructions;
-
-    ir_block_id_t id;
-} x86_64_label_t;
-
-typedef struct _x86_64_function
-{
-    struct _x86_64_module *module;
-    static_array_t(x86_64_label_t *) labels;
-
-    const char *name;
-} x86_64_function_t;
-
-typedef struct _x86_64_module
-{
-    static_array_t(x86_64_function_t *) functions;
-} x86_64_module_t;
-
-//
-// REGISTER ALLOCATION
-//
-
 typedef uint32_t x86_64_vreg_t;
 
 #define X86_64_VREG_INVALID UINT32_MAX
@@ -78,6 +43,9 @@ typedef enum
     X86_64_REG_COUNT
 } x86_64_reg_t;
 
+static const char *register_names[] = {"rax", "rbx", "rcx", "rdx", "rsi", "rdi", "r8",
+                                       "r9",  "r10", "r11", "r12", "r13", "r14", "r15"};
+
 typedef struct
 {
     ir_value_id_t value;
@@ -89,11 +57,89 @@ typedef struct
     bool spilled;
 } x86_64_live_interval_t;
 
-//
-// INSTRUCTION SELECTION
-//
+typedef enum
+{
+    X86_64_VALUE_KIND_CONSTANT
+} x86_64_value_kind_t;
 
-static x86_64_inst_t *x86_64_assembly_generate_instruction(ir_inst_t *inst, x86_64_label_t *label)
+typedef struct
+{
+    x86_64_value_kind_t kind;
+
+    union
+    {
+        int64_t constant;
+    };
+} x86_64_value_t;
+
+typedef enum
+{
+    INST_RET,
+    INST_MOV
+} x86_64_inst_type_t;
+
+typedef struct
+{
+    x86_64_inst_type_t instruction;
+
+    union
+    {
+        struct
+        {
+            x86_64_reg_t reg;
+            x86_64_value_t *value;
+        } mov;
+    };
+} x86_64_inst_t;
+
+typedef struct
+{
+    struct _x86_64_function *function;
+    static_array_t(x86_64_inst_t *) instructions;
+
+    ir_block_id_t id;
+} x86_64_label_t;
+
+typedef struct _x86_64_function
+{
+    struct _x86_64_module *module;
+    static_array_t(x86_64_label_t *) labels;
+
+    const char *name;
+} x86_64_function_t;
+
+typedef struct _x86_64_module
+{
+    static_array_t(x86_64_function_t *) functions;
+} x86_64_module_t;
+
+static x86_64_inst_t *move_to_reg(x86_64_reg_t reg, ir_value_t *val)
+{
+    switch (val->kind)
+    {
+    case IR_VALUE_CONSTANT:
+    {
+        ir_constant_t *constant = (ir_constant_t *)val;
+
+        x86_64_value_t *value = asm_alloc(sizeof(x86_64_value_t));
+        value->constant = constant->value;
+
+        x86_64_inst_t *res = asm_alloc(sizeof(x86_64_inst_t));
+        res->instruction = INST_MOV;
+        res->mov.value = value;
+        res->mov.reg = reg;
+
+        return res;
+    }
+
+    default:
+        ASSERT(0);
+    }
+
+    return NULL;
+}
+
+static void x86_64_assembly_generate_instruction(ir_inst_t *inst, x86_64_label_t *label)
 {
     ASSERT(inst);
     ASSERT(label);
@@ -103,14 +149,16 @@ static x86_64_inst_t *x86_64_assembly_generate_instruction(ir_inst_t *inst, x86_
     {
     case IR_RET:
     {
+        array_push(label->instructions, move_to_reg(X86_64_REG_RAX, inst->ret.value));
+
         res->instruction = INST_RET;
+        array_push(label->instructions, res);
+
         break;
     }
     default:
         ASSERT(0);
     }
-
-    return res;
 }
 
 static x86_64_label_t *x86_64_assembly_generate_label(ir_block_t *block, x86_64_function_t *function)
@@ -125,10 +173,10 @@ static x86_64_label_t *x86_64_assembly_generate_label(ir_block_t *block, x86_64_
 
     ir_inst_t *it;
     foreach (block->instructions, it)
-        array_push(res->instructions, x86_64_assembly_generate_instruction(it, res));
+        x86_64_assembly_generate_instruction(it, res);
 
     if (block->terminator)
-        array_push(res->instructions, x86_64_assembly_generate_instruction(block->terminator, res));
+        x86_64_assembly_generate_instruction(block->terminator, res);
 
     return res;
 }
@@ -164,6 +212,25 @@ x86_64_module_t *x86_64_assembly_generate_module(ir_module_t *module)
     return res;
 }
 
+static void x86_64_assembly_print_value(FILE *stream, x86_64_value_t *val)
+{
+    switch (val->kind)
+    {
+    case X86_64_VALUE_KIND_CONSTANT:
+    {
+        fprintf(stream, "$%ld", val->constant);
+        break;
+    }
+    default:
+        ASSERT(0);
+    }
+}
+
+static void x86_64_assembly_print_register(FILE *stream, x86_64_reg_t reg)
+{
+    fprintf(stream, "%%%s", register_names[reg]);
+}
+
 static void x86_64_assembly_print_instruction(FILE *stream, x86_64_inst_t *inst)
 {
     ASSERT(inst);
@@ -174,6 +241,13 @@ static void x86_64_assembly_print_instruction(FILE *stream, x86_64_inst_t *inst)
     case INST_RET:
         fprintf(stream, "ret");
         break;
+    case INST_MOV:
+        fprintf(stream, "mov\t");
+        x86_64_assembly_print_value(stream, inst->mov.value);
+        fprintf(stream, ", ");
+        x86_64_assembly_print_register(stream, inst->mov.reg);
+        break;
+
     default:
         ASSERT(0);
     }
@@ -197,7 +271,7 @@ static void x86_64_assembly_print_function(FILE *stream, x86_64_function_t *func
 {
     ASSERT(function);
 
-    fprintf(stream, "%s:\n", function->name);
+    fprintf(stream, ".global %s\n%s:\n", function->name, function->name);
 
     x86_64_label_t *it;
     foreach (function->labels, it)
@@ -209,6 +283,8 @@ static void x86_64_assembly_print_function(FILE *stream, x86_64_function_t *func
 static void x86_64_assembly_print_module(FILE *stream, x86_64_module_t *module)
 {
     ASSERT(module);
+
+    fprintf(stream, ".section .text\n\n");
 
     x86_64_function_t *it;
     foreach (module->functions, it)

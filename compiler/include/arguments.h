@@ -7,6 +7,7 @@
 typedef enum
 {
     COMPILER_MODE_COMPILE,
+    COMPILER_MODE_ASSEMBLY,
     COMPILER_MODE_HELP,
     COMPILER_MODE_VERSION
 } compiler_mode_t;

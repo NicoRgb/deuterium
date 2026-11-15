@@ -22,6 +22,7 @@ void print_usage(FILE *stream, const char *name)
             "  -h, --help               Show this help and exit\n"
             "  -V, --version            Show version information and exit\n"
             "  -o, --output FILE        Write assembly to FILE (default: a.out; use - for stdout)\n"
+            "  -a                       Generate assembly output instead of ELF\n"
             "  -q, --quiet              Show errors only\n"
             "  -v, --verbose            Show compilation progress\n"
             "      --debug              Show syntax trees, symbol tables, and IR\n"
@@ -61,9 +62,7 @@ static int set_log_level(compiler_config_t *config, const char *value, const cha
 {
     if (!value || !set_verbosity(config, value))
     {
-        fprintf(stderr,
-                "%s: invalid log level '%s' (expected quiet, normal, verbose, or debug)\n",
-                name,
+        fprintf(stderr, "%s: invalid log level '%s' (expected quiet, normal, verbose, or debug)\n", name,
                 value ? value : "");
         return 0;
     }
@@ -76,8 +75,8 @@ static int add_input(compiler_config_t *config, char *path)
     return 1;
 }
 
-static int option_value(int argc, char *argv[], int *index, const char *attached,
-                        const char **value, const char *option, const char *name)
+static int option_value(int argc, char *argv[], int *index, const char *attached, const char **value,
+                        const char *option, const char *name)
 {
     if (attached)
     {
@@ -165,12 +164,10 @@ int parse_arguments(int argc, char *argv[], compiler_config_t *out_config)
                 return 0;
             }
 
-            if (attached &&
-                !((option_length == 8 && strncmp(arg, "--output", option_length) == 0) ||
-                  (option_length == 11 && strncmp(arg, "--log-level", option_length) == 0)))
+            if (attached && !((option_length == 8 && strncmp(arg, "--output", option_length) == 0) ||
+                              (option_length == 11 && strncmp(arg, "--log-level", option_length) == 0)))
             {
-                fprintf(stderr, "%s: option '%.*s' does not take a value\n",
-                        name, (int)option_length, arg);
+                fprintf(stderr, "%s: option '%.*s' does not take a value\n", name, (int)option_length, arg);
                 return 0;
             }
             continue;
@@ -187,6 +184,9 @@ int parse_arguments(int argc, char *argv[], compiler_config_t *out_config)
             case 'V':
             case 'm':
                 out_config->mode = COMPILER_MODE_VERSION;
+                break;
+            case 'a':
+                out_config->mode = COMPILER_MODE_ASSEMBLY;
                 break;
             case 'q':
                 out_config->verbosity = COMPILER_VERBOSITY_QUIET;
