@@ -18,6 +18,14 @@ typedef struct
     ssa_state_t out_state;
 } ssa_block_info_t;
 
+typedef struct
+{
+    ir_inst_t *instruction;
+    ir_value_t *local;
+} ssa_pending_phi_t;
+
+typedef array_t(ssa_pending_phi_t) ssa_phi_list_t;
+
 static ir_value_t *current_value_for(ssa_state_t state, ir_value_t *value)
 {
     ASSERT(value);
@@ -212,7 +220,7 @@ static void build_predecessors(array_t(ssa_block_info_t *) infos)
     }
 }
 
-static bool topological_order(array_t(ssa_block_info_t *) infos, array_t(ssa_block_info_t *) * order)
+static void topological_order(array_t(ssa_block_info_t *) infos, array_t(ssa_block_info_t *) * order)
 {
     array_t(ssa_block_info_t *) ready;
     array_create(ssa_block_info_t *, ready);
@@ -221,7 +229,13 @@ static bool topological_order(array_t(ssa_block_info_t *) infos, array_t(ssa_blo
     ssa_block_info_t *info;
     foreach (infos, info)
     {
-        info->remaining_predecessors = array_size(info->predecessors);
+        info->remaining_predecessors = 0;
+        for (size_t predecessor_index = 0; predecessor_index < array_size(info->predecessors);
+             predecessor_index++)
+        {
+            if (info->predecessors[predecessor_index] != info->block)
+                info->remaining_predecessors++;
+        }
         if (info->remaining_predecessors == 0)
             array_push(ready, info);
     }
@@ -238,6 +252,9 @@ static bool topological_order(array_t(ssa_block_info_t *) infos, array_t(ssa_blo
                  predecessor_index++)
             {
                 ir_block_t *predecessor = candidate->predecessors[predecessor_index];
+                if (predecessor == candidate->block)
+                    continue;
+
                 if (predecessor == next->block)
                 {
                     ASSERT(candidate->remaining_predecessors > 0);
@@ -250,7 +267,7 @@ static bool topological_order(array_t(ssa_block_info_t *) infos, array_t(ssa_blo
     }
 
     array_free(ready);
-    return array_size(*order) == array_size(infos);
+    ASSERT(array_size(*order) == array_size(infos));
 }
 
 static bool contains_local(array_t(ir_value_t *) locals, ir_value_t *local)
@@ -264,8 +281,27 @@ static bool contains_local(array_t(ir_value_t *) locals, ir_value_t *local)
     return false;
 }
 
+static bool is_cyclic_block(ssa_block_info_t *info)
+{
+    ASSERT(info);
+
+    if (array_size(info->predecessors) == 0)
+        return false;
+
+    for (size_t predecessor_index = 0; predecessor_index < array_size(info->predecessors); ++predecessor_index)
+    {
+        ir_block_t *predecessor = info->predecessors[predecessor_index];
+        if (predecessor == info->block)
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 static void merge_predecessors(array_t(ssa_block_info_t *) infos, ssa_block_info_t *info, ssa_state_t *state,
-                               array_t(ir_inst_t *) * phis)
+                               ssa_phi_list_t *phis)
 {
     ASSERT(infos);
     ASSERT(info);
@@ -273,7 +309,7 @@ static void merge_predecessors(array_t(ssa_block_info_t *) infos, ssa_block_info
     ASSERT(phis);
 
     array_create(ssa_binding_t, *state);
-    array_create(ir_inst_t *, *phis);
+    array_create(ssa_pending_phi_t, *phis);
 
     if (array_size(info->predecessors) == 0)
         return;
@@ -284,6 +320,11 @@ static void merge_predecessors(array_t(ssa_block_info_t *) infos, ssa_block_info
     for (size_t predecessor_index = 0; predecessor_index < array_size(info->predecessors); ++predecessor_index)
     {
         ir_block_t *predecessor = info->predecessors[predecessor_index];
+        if (predecessor == info->block)
+        {
+            continue;
+        }
+
         ssa_block_info_t *pred_info = find_block_info(infos, predecessor);
         ASSERT(pred_info);
 
@@ -298,6 +339,37 @@ static void merge_predecessors(array_t(ssa_block_info_t *) infos, ssa_block_info
     for (size_t local_index = 0; local_index < array_size(locals); local_index++)
     {
         ir_value_t *local = locals[local_index];
+
+        if (is_cyclic_block(info))
+        {
+            ir_inst_t *phi = ir_instruction_create(IR_PHI);
+            ir_instruction_set_result(phi, local->type);
+            static_array_create(ir_incoming_t *, array_size(info->predecessors), phi->phi.incomings);
+
+            for (size_t predecessor_index = 0; predecessor_index < array_size(info->predecessors);
+                 predecessor_index++)
+            {
+                ir_block_t *predecessor = info->predecessors[predecessor_index];
+                ir_incoming_t *incoming = ir_alloc(sizeof(*incoming));
+                incoming->predecessor = predecessor;
+                incoming->value = NULL;
+
+                if (predecessor != info->block)
+                {
+                    ssa_block_info_t *pred_info = find_block_info(infos, predecessor);
+                    ASSERT(pred_info);
+                    incoming->value = current_value_for(pred_info->out_state, local);
+                }
+
+                static_array_push(phi->phi.incomings, incoming);
+            }
+
+            set_current_value(state, local, &phi->value);
+            ssa_pending_phi_t pending = {phi, local};
+            array_push((*phis), pending);
+            continue;
+        }
+
         ir_value_t *first_value = NULL;
         bool values_differ = false;
 
@@ -338,7 +410,8 @@ static void merge_predecessors(array_t(ssa_block_info_t *) infos, ssa_block_info
         }
 
         set_current_value(state, local, &phi->value);
-        array_push((*phis), phi);
+        ssa_pending_phi_t pending = {phi, local};
+        array_push((*phis), pending);
     }
 
     array_free(locals);
@@ -349,7 +422,7 @@ static void lower_block(array_t(ssa_block_info_t *) infos, ssa_block_info_t *inf
     ASSERT(info);
 
     ssa_state_t state;
-    array_t(ir_inst_t *) phis;
+    ssa_phi_list_t phis;
     merge_predecessors(infos, info, &state, &phis);
 
     array_t(ir_inst_t *) old_instructions = info->block->instructions;
@@ -376,11 +449,24 @@ static void lower_block(array_t(ssa_block_info_t *) infos, ssa_block_info_t *inf
     array_free(old_instructions);
     info->block->instructions = lowered_instructions;
 
+    info->out_state = state;
+
+    for (size_t phi_index = 0; phi_index < array_size(phis); phi_index++)
+    {
+        ssa_pending_phi_t *pending = &phis[phi_index];
+        for (size_t incoming_index = 0;
+             incoming_index < array_size(pending->instruction->phi.incomings); incoming_index++)
+        {
+            ir_incoming_t *incoming = pending->instruction->phi.incomings[incoming_index];
+            if (incoming->predecessor == info->block)
+                incoming->value = current_value_for(info->out_state, pending->local);
+        }
+    }
+
     for (size_t i = 0; i < array_size(phis); i++)
-        ir_block_insert_instruction(info->block, i, phis[i]);
+        ir_block_insert_instruction(info->block, i, phis[i].instruction);
 
     array_free(phis);
-    info->out_state = state;
 }
 
 static void lower_function(ir_function_t *function)
@@ -403,16 +489,7 @@ static void lower_function(ir_function_t *function)
     build_predecessors(infos);
 
     array_t(ssa_block_info_t *) order;
-    if (!topological_order(infos, &order))
-    {
-        log_warn("SSA pass skipped function '%s': cyclic control flow is not supported yet", function->name);
-        ssa_block_info_t *info;
-        foreach (infos, info)
-            array_free(info->predecessors);
-        array_free(order);
-        array_free(infos);
-        return;
-    }
+    topological_order(infos, &order);
 
     ssa_block_info_t *info;
     foreach (order, info)
