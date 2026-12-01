@@ -1,3 +1,10 @@
+ - hlir rework
+ - ssa
+ - restructure project to library
+ - ir validator
+ - AST validator
+
+
  - implement own arena allocator
  - use arena for AST and scopes
  - slab allocator for ir?

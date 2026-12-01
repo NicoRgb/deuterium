@@ -47,12 +47,12 @@ typedef struct
     do                                                                                                            \
     {                                                                                                             \
         ASSERT(array);                                                                                            \
-        __array_metadata_t *metadata = (__array_metadata_t *)((uintptr_t)array - sizeof(__array_metadata_t));     \
+        __array_metadata_t *metadata = (__array_metadata_t *)((uintptr_t)(array) - sizeof(__array_metadata_t));     \
         ASSERT(metadata->capacity != 0);                                                                          \
         ASSERT(metadata->size <= metadata->capacity);                                                             \
         if (metadata->size >= metadata->capacity)                                                                 \
         {                                                                                                         \
-            metadata = realloc(metadata, sizeof(array[0]) * metadata->capacity * 2 + sizeof(__array_metadata_t)); \
+            metadata = realloc(metadata, sizeof((array)[0]) * metadata->capacity * 2 + sizeof(__array_metadata_t)); \
             if (!metadata)                                                                                        \
             {                                                                                                     \
                 log_error("failed to allocate memory");                                                           \

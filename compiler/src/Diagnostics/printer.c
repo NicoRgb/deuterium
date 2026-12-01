@@ -1,4 +1,4 @@
-#include "parser.h"
+#include "hlir.h"
 #include "logger.h"
 #include "printer.h"
 #include "ansi.h"
@@ -404,6 +404,16 @@ void print_hlir_instruction(ir_inst_t *instruction)
         break;
     }
 
+    case IR_WRITE:
+    {
+        printf(ANSI_CYAN "write " ANSI_RESET);
+        print_hlir_value(instruction->write.target);
+        printf(", ");
+        print_hlir_value(instruction->write.value);
+        printf("\n");
+        break;
+    }
+
     case IR_ALLOCA:
     {
         print_hlir_value(&instruction->value);
@@ -427,7 +437,8 @@ void print_hlir_instruction(ir_inst_t *instruction)
     {
         printf(ANSI_CYAN "cond_br " ANSI_RESET);
         print_hlir_value(instruction->cond_br.condition);
-        printf(", %ld: " ANSI_GRAY "label" ANSI_RESET ", %ld: " ANSI_GRAY "label" ANSI_RESET "\n", instruction->cond_br.true_block->id, instruction->cond_br.false_block->id);
+        printf(", %ld: " ANSI_GRAY "label" ANSI_RESET ", %ld: " ANSI_GRAY "label" ANSI_RESET "\n",
+               instruction->cond_br.true_block->id, instruction->cond_br.false_block->id);
         break;
     }
 
@@ -449,6 +460,22 @@ void print_hlir_instruction(ir_inst_t *instruction)
             print_hlir_value(instruction->call.arguments[i]);
         }
         printf(")\n");
+        break;
+    }
+
+    case IR_PHI:
+    {
+        print_hlir_value(&instruction->value);
+        printf(" = " ANSI_CYAN "phi " ANSI_RESET);
+        for (size_t i = 0; i < array_size(instruction->phi.incomings); i++)
+        {
+            if (i > 0)
+                printf(", ");
+            printf("[%" PRIu64 ": ", instruction->phi.incomings[i]->predecessor->id);
+            print_hlir_value(instruction->phi.incomings[i]->value);
+            printf("]");
+        }
+        printf("\n");
         break;
     }
 

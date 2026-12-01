@@ -1,7 +1,6 @@
 #pragma once
 
 #include "array.h"
-#include "AST.h"
 #include "scope.h"
 #include "hashtable.h"
 
@@ -55,6 +54,7 @@ typedef enum
 
     IR_LOAD,
     IR_STORE,
+    IR_WRITE,
 
     IR_ALLOCA,
 
@@ -68,7 +68,9 @@ typedef enum
     IR_BR,
     IR_COND_BR,
     IR_CALL,
-    IR_RET
+    IR_RET,
+
+    IR_PHI
 } ir_opcode_t;
 
 typedef enum
@@ -78,6 +80,8 @@ typedef enum
     IR_VALUE_PARAMETER,
     IR_VALUE_FUNCTION,
     IR_VALUE_INSTRUCTION, // not safe to cast to ir_inst_t*
+
+    IR_VALUE_LOCAL
 } ir_value_kind_t;
 
 typedef uint64_t ir_value_id_t;
@@ -106,6 +110,11 @@ typedef struct
 typedef struct
 {
     ir_value_t value;
+} __attribute__((packed)) ir_local_t;
+
+typedef struct
+{
+    ir_value_t value;
 
     size_t index;
 } __attribute__((packed)) ir_parameter_t;
@@ -118,6 +127,12 @@ typedef struct
     array_t(struct _ir_inst *) instructions;
     struct _ir_inst *terminator;
 } ir_block_t;
+
+typedef struct
+{
+    ir_block_t *predecessor;
+    ir_value_t *value;
+} ir_incoming_t; // for phi
 
 typedef struct _ir_inst
 {
@@ -146,6 +161,12 @@ typedef struct _ir_inst
 
         struct
         {
+            ir_value_t *target;
+            ir_value_t *value;
+        } write;
+
+        struct
+        {
             ir_block_t *target;
         } br;
 
@@ -166,6 +187,11 @@ typedef struct _ir_inst
             ir_value_t *callee;
             static_array_t(ir_value_t *) arguments;
         } call;
+
+        struct
+        {
+            static_array_t(ir_incoming_t *) incomings;
+        } phi;
     };
 } ir_inst_t;
 
@@ -198,3 +224,11 @@ typedef struct _ir_module
 } ir_module_t;
 
 ir_module_t *generate_high_level_ir(scope_t *scope);
+void ssa_pass(ir_module_t *module);
+
+void *ir_alloc(size_t size);
+ir_value_id_t ir_generate_id(void);
+ir_constant_t *ir_constant_create_integer(int64_t value);
+ir_inst_t *ir_instruction_create(ir_opcode_t opcode);
+ir_value_t *ir_instruction_set_result(ir_inst_t *instruction, ir_type_t *type);
+void ir_block_insert_instruction(ir_block_t *block, size_t index, ir_inst_t *instruction);

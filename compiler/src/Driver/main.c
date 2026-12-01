@@ -158,8 +158,12 @@ static int compile_unit(const char *filepath, const char *content, FILE *assembl
     debug_print_scope(scope);
     log_debug("generating high-level IR");
     ir_module_t *module = generate_high_level_ir(scope);
-    log_debug("IR contains %zu function(s) and %zu global(s)",
-              array_size(module->functions), array_size(module->globals));
+    log_debug("IR contains %zu function(s) and %zu global(s)", array_size(module->functions),
+              array_size(module->globals));
+    debug_print_ir(module);
+
+    log_info("lowering high-level IR to SSA");
+    ssa_pass(module);
     debug_print_ir(module);
 
     log_info("generating x86-64 assembly");
@@ -240,8 +244,7 @@ int main(int argc, char *argv[])
     int success = 1;
     for (size_t i = 0; i < input_count; ++i)
     {
-        if (strcmp(g_config.outfile, "-") != 0 &&
-            strcmp(g_config.outfile, g_config.infiles[i]) == 0)
+        if (strcmp(g_config.outfile, "-") != 0 && strcmp(g_config.outfile, g_config.infiles[i]) == 0)
         {
             log_error("output path '%s' is also an input file", g_config.outfile);
             success = 0;
@@ -286,8 +289,7 @@ int main(int argc, char *argv[])
         }
     }
 
-    if (success && (fflush(assembly) != 0 || fseek(assembly, 0, SEEK_SET) != 0 ||
-                    !copy_stream(assembly, destination)))
+    if (success && (fflush(assembly) != 0 || fseek(assembly, 0, SEEK_SET) != 0 || !copy_stream(assembly, destination)))
     {
         log_error("failed while writing assembly output");
         success = 0;

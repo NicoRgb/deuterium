@@ -1,22 +1,6 @@
 #include "hlir.h"
 #include "printer.h"
 
-#include "external/arena.h"
-
-static Arena hlir_arena = {0};
-
-static void *ir_alloc(size_t size)
-{
-    void *res = arena_alloc(&hlir_arena, size);
-    if (!res)
-    {
-        log_error("failed to allocate memory");
-        exit(EXIT_FAILURE);
-    }
-
-    return res;
-}
-
 static ir_type_kind_t type_kind_to_ir_kind_type(type_kind_t kind)
 {
     switch (kind)
@@ -73,56 +57,61 @@ static ir_type_t *type_to_ir_type(type_t *type)
     return res;
 }
 
-uint64_t g_current_id = 0;
-static uint64_t ir_generate_id(void)
-{
-    return g_current_id++;
-}
-
-static ir_constant_t *make_integer_constant(uint64_t value)
-{
-    ir_constant_t *constant = ir_alloc(sizeof(ir_constant_t));
-    ir_type_t *type = ir_alloc(sizeof(ir_type_t));
-    type->kind = IR_TYPE_INTLIT;
-
-    constant->base.kind = IR_VALUE_CONSTANT;
-    constant->base.id = ir_generate_id();
-    constant->base.type = type;
-    constant->value = value;
-
-    return constant;
-}
-
 static ir_block_t *generate_statement(AST_node_t *node, ir_block_t *block);
 static ir_value_t *generate_expression(AST_node_t *expr, ir_block_t *block);
+
+static void generate_local_write(ir_block_t *block, ir_value_t *target, ir_value_t *value)
+{
+    ASSERT(block);
+    ASSERT(target);
+    ASSERT(value);
+    switch (target->kind)
+    {
+    case IR_VALUE_LOCAL:
+    case IR_VALUE_PARAMETER:
+        break;
+
+    case IR_VALUE_CONSTANT:
+    case IR_VALUE_GLOBAL:
+    case IR_VALUE_FUNCTION:
+    case IR_VALUE_INSTRUCTION:
+    default:
+        ASSERT(0);
+    }
+
+    ir_inst_t *instruction = ir_instruction_create(IR_WRITE);
+    instruction->write.target = target;
+    instruction->write.value = value;
+    array_push(block->instructions, instruction);
+}
 
 static void generate_variable(symbol_t *sym, ir_block_t *block)
 {
     ASSERT(sym);
     ASSERT(block);
 
-    ir_type_t *ptr_type = ir_alloc(sizeof(ir_type_t));
-    ptr_type->kind = IR_TYPE_POINTER;
-    ptr_type->pointer.dest = type_to_ir_type(sym->type);
+    ir_local_t *local = ir_alloc(sizeof(ir_local_t));
+    local->value.id = ir_generate_id();
+    local->value.kind = IR_VALUE_LOCAL;
+    local->value.type = type_to_ir_type(sym->type);
 
-    ir_inst_t *instruction = ir_alloc(sizeof(ir_inst_t));
-    instruction->value.id = ir_generate_id();
-    instruction->value.kind = IR_VALUE_INSTRUCTION;
-    instruction->value.type = ptr_type;
-    instruction->opcode = IR_ALLOCA;
+    ht_insert(&block->function->bindings.table, sym->id, &local->value);
 
-    ir_value_t *var = &instruction->value;
-
-    ht_insert(&block->function->bindings.table, sym->id, &instruction->value);
-    array_push(block->instructions, instruction);
-
-    if (ptr_type->pointer.dest->kind == IR_TYPE_INTEGER)
+    switch (local->value.type->kind)
     {
-        instruction = ir_alloc(sizeof(ir_inst_t));
-        instruction->opcode = IR_STORE;
-        instruction->store.address = var;
-        instruction->store.value = &make_integer_constant(sym->value.val)->base;
-        array_push(block->instructions, instruction);
+    case IR_TYPE_INTEGER:
+        generate_local_write(block, &local->value, &ir_constant_create_integer(sym->value.val)->base);
+        break;
+
+    case IR_TYPE_VOID:
+    case IR_TYPE_INTLIT:
+    case IR_TYPE_ARRAY:
+    case IR_TYPE_POINTER:
+    case IR_TYPE_FUNCTION:
+        break;
+
+    default:
+        ASSERT(0);
     }
 }
 
@@ -143,10 +132,7 @@ static ir_value_t *generate_binary_operation(AST_node_t *node, ir_block_t *block
         ir_value_t *left = generate_expression(node->children[0], block);
         ir_value_t *right = generate_expression(node->children[1], block);
 
-        ir_inst_t *instruction = ir_alloc(sizeof(ir_inst_t));
-        instruction->value.id = ir_generate_id();
-        instruction->value.kind = IR_VALUE_INSTRUCTION;
-        instruction->value.type = left->type;
+        ir_inst_t *instruction = ir_instruction_create(IR_ADD);
 
         switch (node->tokens[0]->type)
         {
@@ -168,6 +154,7 @@ static ir_value_t *generate_binary_operation(AST_node_t *node, ir_block_t *block
         default:
             ASSERT(0);
         }
+        ir_instruction_set_result(instruction, left->type);
 
         instruction->binary.lhs = left;
         instruction->binary.rhs = right;
@@ -186,7 +173,7 @@ static ir_value_t *generate_binary_operation(AST_node_t *node, ir_block_t *block
         ir_value_t *left = generate_expression(node->children[0], block);
         ir_value_t *right = generate_expression(node->children[1], block);
 
-        ir_inst_t *cmp = ir_alloc(sizeof(ir_inst_t));
+        ir_inst_t *cmp = ir_instruction_create(IR_CMP_EQ);
 
         switch (node->tokens[0]->type)
         {
@@ -219,9 +206,7 @@ static ir_value_t *generate_binary_operation(AST_node_t *node, ir_block_t *block
         type->kind = IR_TYPE_INTEGER;
         type->integer.bits = 1;
 
-        cmp->value.id = ir_generate_id();
-        cmp->value.kind = IR_VALUE_INSTRUCTION;
-        cmp->value.type = type;
+        ir_instruction_set_result(cmp, type);
 
         array_push(block->instructions, cmp);
 
@@ -260,10 +245,7 @@ static ir_value_t *generate_postfix_operation(AST_node_t *node, ir_block_t *bloc
     ASSERT(block);
 
     ir_value_t *val = generate_expression(node->children[0], block);
-    ir_inst_t *instruction = ir_alloc(sizeof(ir_inst_t));
-    instruction->value.id = ir_generate_id();
-    instruction->value.kind = IR_VALUE_INSTRUCTION;
-    instruction->value.type = val->type;
+    ir_inst_t *instruction = ir_instruction_create(IR_ADD);
 
     switch (node->tokens[0]->type)
     {
@@ -276,8 +258,9 @@ static ir_value_t *generate_postfix_operation(AST_node_t *node, ir_block_t *bloc
     default:
         ASSERT(0);
     }
+    ir_instruction_set_result(instruction, val->type);
     instruction->binary.lhs = val;
-    instruction->binary.rhs = &make_integer_constant(1)->base;
+        instruction->binary.rhs = &ir_constant_create_integer(1)->base;
 
     ir_value_t *new_val = &instruction->value;
     array_push(block->instructions, instruction);
@@ -288,16 +271,28 @@ static ir_value_t *generate_postfix_operation(AST_node_t *node, ir_block_t *bloc
     if (!addr)
         addr = (ir_value_t *)ht_get(&block->function->module->bindings.table, sym_id);
 
-    instruction = ir_alloc(sizeof(ir_inst_t));
-    instruction->value.id = ir_generate_id();
-    instruction->value.kind = IR_VALUE_INSTRUCTION;
-    instruction->value.type = addr->type;
-    instruction->opcode = IR_STORE;
+    ASSERT(addr);
+    switch (addr->kind)
+    {
+    case IR_VALUE_LOCAL:
+    case IR_VALUE_PARAMETER:
+        generate_local_write(block, addr, new_val);
+        break;
 
-    instruction->store.address = addr;
-    instruction->store.value = new_val;
+    case IR_VALUE_GLOBAL:
+        instruction = ir_alloc(sizeof(ir_inst_t));
+        instruction->opcode = IR_STORE;
+        instruction->store.address = addr;
+        instruction->store.value = new_val;
+        array_push(block->instructions, instruction);
+        break;
 
-    array_push(block->instructions, instruction);
+    case IR_VALUE_CONSTANT:
+    case IR_VALUE_FUNCTION:
+    case IR_VALUE_INSTRUCTION:
+    default:
+        ASSERT(0);
+    }
 
     return val;
 }
@@ -337,11 +332,8 @@ static ir_value_t *generate_function_call(AST_node_t *node, ir_block_t *block)
     symbol_t *sym = node->children[0]->symbol;
     ir_value_t *func = (ir_value_t *)ht_get(&block->function->module->bindings.table, sym->id);
 
-    ir_inst_t *instruction = ir_alloc(sizeof(ir_inst_t));
-    instruction->value.id = ir_generate_id();
-    instruction->value.kind = IR_VALUE_INSTRUCTION;
-    instruction->value.type = func->type->function.return_type;
-    instruction->opcode = IR_CALL;
+    ir_inst_t *instruction = ir_instruction_create(IR_CALL);
+    ir_instruction_set_result(instruction, func->type->function.return_type);
 
     instruction->call.callee = func;
     static_array_create(ir_value_t *, array_size(func->type->function.parameter_types), instruction->call.arguments);
@@ -391,17 +383,36 @@ static ir_value_t *generate_assignment(AST_node_t *node, ir_block_t *block)
 
     ir_value_t *right = generate_expression(node->children[1], block);
 
-    ir_inst_t *instruction = ir_alloc(sizeof(ir_inst_t));
-    instruction->value.id = ir_generate_id();
-    instruction->value.kind = IR_VALUE_INSTRUCTION;
-    instruction->value.type = left->type;
-    instruction->opcode = IR_STORE;
+    ASSERT(left);
+    switch (left->kind)
+    {
+    case IR_VALUE_LOCAL:
+    case IR_VALUE_PARAMETER:
+        generate_local_write(block, left, right);
+        return right;
 
-    instruction->store.address = left;
-    instruction->store.value = right;
+    case IR_VALUE_GLOBAL:
+    {
+        ir_inst_t *instruction = ir_alloc(sizeof(ir_inst_t));
+        instruction->value.id = ir_generate_id();
+        instruction->value.kind = IR_VALUE_INSTRUCTION;
+        instruction->value.type = left->type;
+        instruction->opcode = IR_STORE;
 
-    array_push(block->instructions, instruction);
-    return right;
+        instruction->store.address = left;
+        instruction->store.value = right;
+
+        array_push(block->instructions, instruction);
+        return right;
+    }
+
+    case IR_VALUE_CONSTANT:
+    case IR_VALUE_FUNCTION:
+    case IR_VALUE_INSTRUCTION:
+    default:
+        ASSERT(0);
+        return NULL;
+    }
 }
 
 static ir_value_t *generate_expression(AST_node_t *expr, ir_block_t *block)
@@ -442,25 +453,58 @@ static ir_value_t *generate_expression(AST_node_t *expr, ir_block_t *block)
             value = (ir_value_t *)ht_get(&block->function->module->bindings.table, expr->symbol->id);
 
         ASSERT(value);
-        if (value->kind == IR_VALUE_PARAMETER)
+        switch (value->kind)
+        {
+        case IR_VALUE_PARAMETER:
+        case IR_VALUE_LOCAL:
             return value;
 
-        ASSERT(value->type->kind == IR_TYPE_POINTER);
+        case IR_VALUE_GLOBAL:
+        {
+            ir_inst_t *instruction = ir_instruction_create(IR_LOAD);
+            ir_instruction_set_result(instruction, value->type);
+            instruction->load.address = value;
 
-        ir_inst_t *instruction = ir_alloc(sizeof(ir_inst_t));
-        instruction->value.id = ir_generate_id();
-        instruction->value.kind = IR_VALUE_INSTRUCTION;
-        instruction->value.type = value->type->pointer.dest;
-        instruction->opcode = IR_LOAD;
-        instruction->load.address = value;
+            array_push(block->instructions, instruction);
+            return &instruction->value;
+        }
 
-        array_push(block->instructions, instruction);
-        return &instruction->value;
+        case IR_VALUE_INSTRUCTION:
+        {
+            switch (value->type->kind)
+            {
+            case IR_TYPE_POINTER:
+                break;
+
+            case IR_TYPE_VOID:
+            case IR_TYPE_INTEGER:
+            case IR_TYPE_INTLIT:
+            case IR_TYPE_ARRAY:
+            case IR_TYPE_FUNCTION:
+            default:
+                ASSERT(0);
+            }
+
+            ir_inst_t *instruction = ir_instruction_create(IR_LOAD);
+            ir_instruction_set_result(instruction, value->type->pointer.dest);
+            instruction->load.address = value;
+
+            array_push(block->instructions, instruction);
+            return &instruction->value;
+        }
+
+        case IR_VALUE_CONSTANT:
+        case IR_VALUE_FUNCTION:
+        default:
+            ASSERT(0);
+            return NULL;
+        }
+
     }
 
     case AST_NODE_TYPE_INTEGER_LITERAL:
     {
-        ir_constant_t *constant = make_integer_constant(atoll(expr->tokens[0]->text));
+        ir_constant_t *constant = ir_constant_create_integer(atoll(expr->tokens[0]->text));
         return &constant->base;
     }
 
@@ -492,38 +536,38 @@ static ir_block_t *generate_return_statement(AST_node_t *statement, ir_block_t *
 static ir_value_t *generate_boolean_from_condition(AST_node_t *expr, ir_block_t *block)
 {
     ir_value_t *condition = generate_expression(expr, block);
-    if (condition->type->kind != IR_TYPE_INTEGER || condition->type->integer.bits != 1)
+    switch (condition->type->kind)
     {
-        switch (condition->type->kind)
-        {
-        case IR_TYPE_INTEGER:
-        case IR_TYPE_INTLIT:
-        case IR_TYPE_POINTER:
-        {
-            ir_inst_t *cmp = ir_alloc(sizeof(ir_inst_t));
-            cmp->opcode = IR_CMP_NE;
-            cmp->binary.lhs = condition;
-            cmp->binary.rhs = &make_integer_constant(0)->base;
+    case IR_TYPE_INTEGER:
+        if (condition->type->integer.bits == 1)
+            return condition;
+        break;
 
-            ir_type_t *type = ir_alloc(sizeof(ir_type_t));
-            type->kind = IR_TYPE_INTEGER;
-            type->integer.bits = 1;
+    case IR_TYPE_INTLIT:
+    case IR_TYPE_POINTER:
+        break;
 
-            cmp->value.id = ir_generate_id();
-            cmp->value.kind = IR_VALUE_INSTRUCTION;
-            cmp->value.type = type;
-
-            array_push(block->instructions, cmp);
-
-            condition = &cmp->value;
-            break;
-        }
-
-        default:
-            ASSERT(0);
-        }
+    case IR_TYPE_VOID:
+    case IR_TYPE_ARRAY:
+    case IR_TYPE_FUNCTION:
+    default:
+        ASSERT(0);
+        return NULL;
     }
 
+    ir_inst_t *cmp = ir_instruction_create(IR_CMP_NE);
+    cmp->binary.lhs = condition;
+    cmp->binary.rhs = &ir_constant_create_integer(0)->base;
+
+    ir_type_t *type = ir_alloc(sizeof(ir_type_t));
+    type->kind = IR_TYPE_INTEGER;
+    type->integer.bits = 1;
+
+    ir_instruction_set_result(cmp, type);
+
+    array_push(block->instructions, cmp);
+
+    condition = &cmp->value;
     return condition;
 }
 
