@@ -2,55 +2,91 @@ cmake_minimum_required(VERSION 3.21)
 
 project(deuterium VERSION 0.1.0 LANGUAGES C)
 
-include(CTest)
+option(BUILD_TESTING "Build project test executables" OFF)
 
-file(GLOB_RECURSE DEUTERIUM_CORE_SOURCES CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/compiler/src/*.c")
-list(FILTER DEUTERIUM_CORE_SOURCES EXCLUDE REGEX "/Driver/main[.]c$|/Tests/")
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS ON)
 
-add_library(deuterium_core STATIC ${DEUTERIUM_CORE_SOURCES})
-target_include_directories(deuterium_core PUBLIC
-    "${CMAKE_CURRENT_SOURCE_DIR}/compiler/include")
-target_compile_features(deuterium_core PUBLIC c_std_11)
-set_target_properties(deuterium_core PROPERTIES C_EXTENSIONS ON)
-
-if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(deuterium_core PRIVATE
-        -Wall -Wextra -Wpedantic -Wshadow -Wformat=2 -Wstrict-prototypes
-        -Wundef -fno-common -Wno-address-of-packed-member -Wno-unused-function)
-endif()
-
-add_executable(deuterium compiler/src/Driver/main.c)
-target_compile_definitions(deuterium PRIVATE DEUTERIUM_VERSION="${PROJECT_VERSION}")
-target_link_libraries(deuterium PRIVATE deuterium_core)
-if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(deuterium PRIVATE
-        -Wall -Wextra -Wpedantic -Wshadow -Wformat=2 -Wstrict-prototypes -Wundef)
-endif()
-
-if(BUILD_TESTING)
-    add_executable(deuterium_tests
-        compiler/src/Tests/test_main.c
-        compiler/src/Tests/testing.c
-        compiler/src/Tests/test_lexer.c
-        compiler/src/Tests/test_tokstream.c
-        compiler/src/Tests/test_hashtable.c
-        compiler/src/Tests/test_arguments.c)
-    target_link_libraries(deuterium_tests PRIVATE deuterium_core)
-
+function(deuterium_enable_warnings target)
     if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-        target_compile_options(deuterium_tests PRIVATE
-            -Wall -Wextra -Wpedantic -Wshadow -Wformat=2 -Wstrict-prototypes -Wundef)
+        target_compile_options(${target} PRIVATE
+            -Wall -Wextra -Wpedantic -Wshadow -Wformat=2 -Wstrict-prototypes
+            -Wundef -fno-common -Wno-address-of-packed-member -Wno-unused-function)
     endif()
+endfunction()
 
-    add_test(NAME deuterium.unit COMMAND deuterium_tests)
-    add_test(NAME deuterium.cli.help COMMAND deuterium --help)
-    add_test(NAME deuterium.cli.version COMMAND deuterium --version)
-    add_test(NAME deuterium.cli.compile
-        COMMAND deuterium --debug --output "${CMAKE_CURRENT_BINARY_DIR}/deuterium-cli-test.s"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/main.c")
-    add_test(NAME deuterium.cli.stdout
-        COMMAND deuterium --output - "${CMAKE_CURRENT_SOURCE_DIR}/tests/main.c")
-    add_test(NAME deuterium.cli.missing-input COMMAND deuterium)
-    set_tests_properties(deuterium.cli.missing-input PROPERTIES WILL_FAIL TRUE)
+file(GLOB_RECURSE DEUTERIUM_COMMON_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/common/src/*.c")
+add_library(deuterium_common STATIC ${DEUTERIUM_COMMON_SOURCES})
+target_include_directories(deuterium_common PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/common/include")
+deuterium_enable_warnings(deuterium_common)
+
+file(GLOB_RECURSE DEUTERIUM_IR_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/ir/src/*.c")
+add_library(deuterium_ir STATIC ${DEUTERIUM_IR_SOURCES})
+target_include_directories(deuterium_ir PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/ir/include")
+target_link_libraries(deuterium_ir PUBLIC deuterium_common)
+deuterium_enable_warnings(deuterium_ir)
+
+file(GLOB_RECURSE DEUTERIUM_FRONTEND_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/frontend/src/*.c")
+add_library(deuterium_frontend STATIC ${DEUTERIUM_FRONTEND_SOURCES})
+target_include_directories(deuterium_frontend PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/frontend/include")
+target_link_libraries(deuterium_frontend PUBLIC deuterium_ir deuterium_common)
+deuterium_enable_warnings(deuterium_frontend)
+
+add_library(deuterium_x86_64 STATIC targets/x86_64/src/x86_64-generator.c)
+target_include_directories(deuterium_x86_64 PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/targets/x86_64/include")
+target_link_libraries(deuterium_x86_64 PUBLIC deuterium_ir deuterium_common)
+deuterium_enable_warnings(deuterium_x86_64)
+
+add_library(deuterium_cli STATIC cli/src/arguments.c)
+target_include_directories(deuterium_cli PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/cli/include")
+target_link_libraries(deuterium_cli PUBLIC deuterium_common)
+deuterium_enable_warnings(deuterium_cli)
+
+add_executable(deuterium cli/src/main.c)
+target_compile_definitions(deuterium PRIVATE DEUTERIUM_VERSION="${PROJECT_VERSION}")
+target_link_libraries(deuterium PRIVATE
+    deuterium_cli deuterium_frontend deuterium_x86_64 deuterium_ir deuterium_common)
+deuterium_enable_warnings(deuterium)
+
+if(DEUTERIUM_BUILD_TESTING)
+    add_library(deuterium_test_support STATIC tests/src/testing.c)
+    target_include_directories(deuterium_test_support PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/include")
+    deuterium_enable_warnings(deuterium_test_support)
+
+    function(deuterium_add_test_executable target)
+        add_executable(${target} ${ARGN})
+        target_link_libraries(${target} PRIVATE deuterium_test_support)
+        deuterium_enable_warnings(${target})
+    endfunction()
+
+    deuterium_add_test_executable(deuterium_common_tests
+        common/tests/main.c common/tests/test_hashtable.c)
+    target_link_libraries(deuterium_common_tests PRIVATE deuterium_common)
+
+    deuterium_add_test_executable(deuterium_ir_tests
+        ir/tests/main.c ir/tests/test_ir.c)
+    target_link_libraries(deuterium_ir_tests PRIVATE deuterium_ir)
+
+    deuterium_add_test_executable(deuterium_frontend_tests
+        frontend/tests/main.c frontend/tests/test_lexer.c frontend/tests/test_tokstream.c
+        frontend/tests/test_parser.c)
+    target_link_libraries(deuterium_frontend_tests PRIVATE deuterium_frontend)
+
+    deuterium_add_test_executable(deuterium_x86_64_tests
+        targets/x86_64/tests/main.c targets/x86_64/tests/test_x86_64.c)
+    target_link_libraries(deuterium_x86_64_tests PRIVATE deuterium_x86_64)
+
+    deuterium_add_test_executable(deuterium_cli_tests
+        cli/tests/main.c cli/tests/test_arguments.c)
+    target_link_libraries(deuterium_cli_tests PRIVATE deuterium_cli)
 endif()

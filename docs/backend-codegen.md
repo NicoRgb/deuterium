@@ -1,6 +1,6 @@
 # Implementing x86-64 instruction selection and register allocation
 
-This guide describes a practical path from Deuterium's high-level IR (HLIR) to working x86-64 assembly. It is written for the current backend in `compiler/src/Target/x86_64-generator.c` and the IR definitions in `compiler/include/hlir.h`.
+This guide describes a practical path from Deuterium's high-level IR (HLIR) to working x86-64 assembly. It is written for the current backend in `targets/x86_64/src/x86_64-generator.c` and the IR definitions in `ir/include/hlir/hlir.h`.
 
 ## Current starting point
 

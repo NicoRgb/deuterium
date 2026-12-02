@@ -15,6 +15,19 @@ ctest --preset debug
 The compiler is written in GNU C11. The native executable is available at `build/debug/deuterium`.
 For a Make based workflow, `make`, `make test`, and `make clean` are also available.
 
+## Project layout
+
+- `common` contains shared utilities.
+- `ir` contains the high-level IR, SSA pass, and IR printer.
+- `frontend` contains the lexer, parser, AST, semantic analysis, and lowering to IR. Its public
+  headers are under `frontend/include/deuterium/frontend`.
+- `targets/x86_64` contains the x86-64 assembly generator.
+- `cli` contains the command-line driver and argument handling.
+- `tests` contains the unit test program.
+
+The frontend, IR, and x86-64 target are separate CMake libraries, so other tools can use those
+parts directly when needed.
+
 ## Command line
 
 ```sh
