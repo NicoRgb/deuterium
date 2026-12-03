@@ -15,6 +15,7 @@
 #include "deuterium/frontend/sema.h"
 #include "deuterium/frontend/lowering.h"
 #include "hlir/printer.h"
+#include "hlir/verifier.h"
 
 #ifndef DEUTERIUM_VERSION
 #define DEUTERIUM_VERSION "0.1.0"
@@ -168,6 +169,20 @@ static int compile_unit(const char *filepath, const char *content, FILE *assembl
     log_info("lowering high-level IR to SSA");
     ssa_pass(module);
     debug_print_ir(module);
+
+    hlir_diagnostics_t diagnostics;
+    hlir_diagnostics_init(&diagnostics);
+    hlir_severity_t verification = verify_hlir(module, &diagnostics);
+    for (size_t i = 0; i < array_size(diagnostics.items); i++)
+    {
+        const hlir_diagnostic_t *diagnostic = &diagnostics.items[i];
+        if (diagnostic->severity == HLIR_SEVERITY_WARNING)
+            log_warn("HLIR verifier: %s", diagnostic->message);
+        else if (diagnostic->severity == HLIR_SEVERITY_ERROR || diagnostic->severity == HLIR_SEVERITY_FATAL)
+            log_error("HLIR verifier: %s", diagnostic->message);
+    }
+    ASSERT_MSG(verification < HLIR_SEVERITY_ERROR, "compiler generated invalid HLIR");
+    hlir_diagnostics_free(&diagnostics);
 
     log_info("generating x86-64 assembly");
     x86_64_assembly_print_to(assembly_output, module);
