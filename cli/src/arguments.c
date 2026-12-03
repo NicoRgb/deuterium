@@ -17,12 +17,14 @@ void print_usage(FILE *stream, const char *name)
 {
     fprintf(stream,
             "Usage: %s [options] <source.c>...\n"
-            "Compile source files to x86-64 assembly.\n\n"
+            "Compile source files and link an executable with the GNU toolchain.\n\n"
             "Options:\n"
             "  -h, --help               Show this help and exit\n"
             "  -V, --version            Show version information and exit\n"
-            "  -o, --output FILE        Write assembly to FILE (default: a.out; use - for stdout)\n"
-            "  -a                       Generate assembly output instead of ELF\n"
+            "  -o, --output FILE        Write executable or assembly to FILE (default: a.out)\n"
+            "  -c                       Assemble to an object file without linking (default: a.o)\n"
+            "  -S, -a, --emit-assembly  Emit assembly instead of invoking the linker\n"
+            "      --cc PROGRAM         GNU-compatible compiler driver (default: cc)\n"
             "  -q, --quiet              Show errors only\n"
             "  -v, --verbose            Show compilation progress\n"
             "      --debug              Show syntax trees, symbol tables, and IR\n"
@@ -55,6 +57,7 @@ static int set_output(compiler_config_t *config, const char *value, const char *
     }
 
     config->outfile = value;
+    config->output_specified = 1;
     return 1;
 }
 
@@ -105,6 +108,7 @@ int parse_arguments(int argc, char *argv[], compiler_config_t *out_config)
     out_config->mode = COMPILER_MODE_COMPILE;
     out_config->verbosity = COMPILER_VERBOSITY_NORMAL;
     out_config->outfile = "a.out";
+    out_config->cc = "cc";
     out_config->infiles = NULL_ARRAY;
     array_create(char *, out_config->infiles);
 
@@ -152,6 +156,17 @@ int parse_arguments(int argc, char *argv[], compiler_config_t *out_config)
                     !set_output(out_config, value, name))
                     return 0;
             }
+            else if (option_length == 4 && strncmp(arg, "--cc", option_length) == 0)
+            {
+                if (!option_value(argc, argv, &i, attached, &value, "--cc", name) || !value[0])
+                {
+                    fprintf(stderr, "%s: option '--cc' requires a program name\n", name);
+                    return 0;
+                }
+                out_config->cc = value;
+            }
+            else if (option_length == 15 && strncmp(arg, "--emit-assembly", option_length) == 0)
+                out_config->mode = COMPILER_MODE_ASSEMBLY;
             else if (option_length == 11 && strncmp(arg, "--log-level", option_length) == 0)
             {
                 if (!option_value(argc, argv, &i, attached, &value, "--log-level", name) ||
@@ -165,6 +180,7 @@ int parse_arguments(int argc, char *argv[], compiler_config_t *out_config)
             }
 
             if (attached && !((option_length == 8 && strncmp(arg, "--output", option_length) == 0) ||
+                              (option_length == 4 && strncmp(arg, "--cc", option_length) == 0) ||
                               (option_length == 11 && strncmp(arg, "--log-level", option_length) == 0)))
             {
                 fprintf(stderr, "%s: option '%.*s' does not take a value\n", name, (int)option_length, arg);
@@ -188,6 +204,12 @@ int parse_arguments(int argc, char *argv[], compiler_config_t *out_config)
             case 'a':
                 out_config->mode = COMPILER_MODE_ASSEMBLY;
                 break;
+            case 'c':
+                out_config->mode = COMPILER_MODE_OBJECT;
+                break;
+            case 'S':
+                out_config->mode = COMPILER_MODE_ASSEMBLY;
+                break;
             case 'q':
                 out_config->verbosity = COMPILER_VERBOSITY_QUIET;
                 break;
@@ -207,7 +229,11 @@ int parse_arguments(int argc, char *argv[], compiler_config_t *out_config)
         }
     }
 
-    if (out_config->mode == COMPILER_MODE_COMPILE && array_size(out_config->infiles) == 0)
+    if (out_config->mode == COMPILER_MODE_OBJECT && !out_config->output_specified)
+        out_config->outfile = "a.o";
+
+    if ((out_config->mode == COMPILER_MODE_COMPILE || out_config->mode == COMPILER_MODE_ASSEMBLY) &&
+        array_size(out_config->infiles) == 0)
     {
         fprintf(stderr, "%s: no input files\n", name);
         fprintf(stderr, "Try '%s --help' for usage.\n", name);

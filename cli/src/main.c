@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include "deuterium/cli/arguments.h"
 #include "deuterium/targets/x86_64.h"
@@ -192,6 +194,57 @@ static int copy_stream(FILE *source, FILE *destination)
     return !ferror(source) && !ferror(destination);
 }
 
+static int invoke_gnu_toolchain(FILE *assembly, const char *cc, const char *output, int link)
+{
+    char path[] = "/tmp/deuterium-asm-XXXXXX";
+    int fd = mkstemp(path);
+    if (fd < 0)
+    {
+        log_error("cannot create temporary assembly file: %s", strerror(errno));
+        return 0;
+    }
+    FILE *temporary = fdopen(fd, "wb");
+    if (!temporary)
+    {
+        log_error("cannot open temporary assembly file: %s", strerror(errno));
+        close(fd);
+        unlink(path);
+        return 0;
+    }
+    if (fflush(assembly) != 0 || fseek(assembly, 0, SEEK_SET) != 0 || !copy_stream(assembly, temporary) ||
+        fclose(temporary) != 0)
+    {
+        log_error("failed to write temporary assembly file");
+        unlink(path);
+        return 0;
+    }
+
+    pid_t child = fork();
+    if (child == 0)
+    {
+        if (link)
+            execlp(cc, cc, "-x", "assembler", path, "-o", output, (char *)NULL);
+        else
+            execlp(cc, cc, "-c", "-x", "assembler", path, "-o", output, (char *)NULL);
+        fprintf(stderr, "deuterium: cannot run '%s': %s\n", cc, strerror(errno));
+        _exit(127);
+    }
+    int status = 0;
+    if (child < 0 || waitpid(child, &status, 0) < 0)
+    {
+        log_error("failed to wait for GNU toolchain: %s", strerror(errno));
+        unlink(path);
+        return 0;
+    }
+    unlink(path);
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
+    {
+        log_error("GNU toolchain failed");
+        return 0;
+    }
+    return 1;
+}
+
 static log_level_t to_log_level(compiler_verbosity_t verbosity)
 {
     switch (verbosity)
@@ -273,7 +326,7 @@ int main(int argc, char *argv[])
 
     FILE *destination = NULL;
     int close_destination = 0;
-    if (success)
+    if (success && g_config.mode == COMPILER_MODE_ASSEMBLY)
     {
         if (strcmp(g_config.outfile, "-") == 0)
             destination = stdout;
@@ -290,13 +343,14 @@ int main(int argc, char *argv[])
         }
     }
 
-    if (success && (fflush(assembly) != 0 || fseek(assembly, 0, SEEK_SET) != 0 || !copy_stream(assembly, destination)))
+    if (success && g_config.mode == COMPILER_MODE_ASSEMBLY &&
+        (fflush(assembly) != 0 || fseek(assembly, 0, SEEK_SET) != 0 || !copy_stream(assembly, destination)))
     {
         log_error("failed while writing assembly output");
         success = 0;
     }
 
-    if (success && !close_destination && fflush(destination) != 0)
+    if (success && g_config.mode == COMPILER_MODE_ASSEMBLY && !close_destination && fflush(destination) != 0)
     {
         log_error("failed while writing assembly to standard output");
         success = 0;
@@ -307,6 +361,17 @@ int main(int argc, char *argv[])
         log_error("failed to close output '%s': %s", g_config.outfile, strerror(errno));
         success = 0;
     }
+    if (success && (g_config.mode == COMPILER_MODE_COMPILE || g_config.mode == COMPILER_MODE_OBJECT))
+    {
+        if (strcmp(g_config.outfile, "-") == 0)
+        {
+            log_error("an executable output path is required (use -S to emit assembly to stdout)");
+            success = 0;
+        }
+        else
+            success = invoke_gnu_toolchain(assembly, g_config.cc, g_config.outfile,
+                                           g_config.mode == COMPILER_MODE_COMPILE);
+    }
     if (assembly)
         fclose(assembly);
     for (size_t i = 0; i < input_count; ++i)
@@ -315,6 +380,7 @@ int main(int argc, char *argv[])
     free_argument_config(&g_config);
 
     if (success)
-        log_info("wrote assembly to '%s'", g_config.outfile);
+        log_info("wrote %s to '%s'", g_config.mode == COMPILER_MODE_ASSEMBLY ? "assembly" : "executable",
+                 g_config.outfile);
     return success ? EXIT_SUCCESS : EXIT_FAILURE;
 }
