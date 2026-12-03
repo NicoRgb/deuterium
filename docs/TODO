@@ -1,9 +1,5 @@
- - hlir rework
- - ssa
- - restructure project to library
- - ir validator
+ - move symbol map from hlir.h into frontend
  - AST validator
-
 
  - implement own arena allocator
  - use arena for AST and scopes

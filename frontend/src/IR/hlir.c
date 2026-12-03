@@ -104,7 +104,6 @@ static void generate_variable(symbol_t *sym, ir_block_t *block)
         break;
 
     case IR_TYPE_VOID:
-    case IR_TYPE_INTLIT:
     case IR_TYPE_ARRAY:
     case IR_TYPE_POINTER:
     case IR_TYPE_FUNCTION:
@@ -478,7 +477,6 @@ static ir_value_t *generate_expression(AST_node_t *expr, ir_block_t *block)
 
             case IR_TYPE_VOID:
             case IR_TYPE_INTEGER:
-            case IR_TYPE_INTLIT:
             case IR_TYPE_ARRAY:
             case IR_TYPE_FUNCTION:
             default:
@@ -542,7 +540,6 @@ static ir_value_t *generate_boolean_from_condition(AST_node_t *expr, ir_block_t 
             return condition;
         break;
 
-    case IR_TYPE_INTLIT:
     case IR_TYPE_POINTER:
         break;
 

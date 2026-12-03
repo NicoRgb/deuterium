@@ -6,7 +6,7 @@ static test_result_t selection_lowers_constant_return(void)
     ir_module_t ir = {0};
     ir_function_t function = {.name = "main"};
     ir_block_t block = {.id = 3};
-    ir_type_t int_type = {.kind = IR_TYPE_INTLIT};
+    ir_type_t int_type = {.kind = IR_TYPE_INTEGER, .integer = {.bits = 32}};
     ir_constant_t constant = {.base = {.id = 1, .kind = IR_VALUE_CONSTANT, .type = &int_type}, .value = 42};
     ir_inst_t ret = {.opcode = IR_RET, .ret.value = &constant.base};
     block.terminator = &ret;

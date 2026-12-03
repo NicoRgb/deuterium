@@ -6,7 +6,8 @@ static test_result_t ir_integer_constant_has_type_and_value(void)
 {
     ir_constant_t *constant = ir_constant_create_integer(-42);
     TEST_ASSERT_EQ(IR_VALUE_CONSTANT, constant->base.kind);
-    TEST_ASSERT_EQ(IR_TYPE_INTLIT, constant->base.type->kind);
+    TEST_ASSERT_EQ(IR_TYPE_INTEGER, constant->base.type->kind);
+    TEST_ASSERT_EQ(32, constant->base.type->integer.bits);
     TEST_ASSERT_EQ(-42, constant->value);
     TEST_SUCCESS();
 }

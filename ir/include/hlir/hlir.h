@@ -3,11 +3,12 @@
 #include "array.h"
 #include "hashtable.h"
 
+#include <stdio.h>
+
 typedef enum
 {
     IR_TYPE_VOID,
     IR_TYPE_INTEGER,
-    IR_TYPE_INTLIT,
     IR_TYPE_ARRAY,
     IR_TYPE_POINTER,
     IR_TYPE_FUNCTION,
@@ -45,31 +46,31 @@ typedef struct _ir_type
 
 typedef enum
 {
-    IR_ADD,
-    IR_SUB,
-    IR_MUL,
-    IR_DIV,
-    IR_REM,
+    IR_ADD = 1,
+    IR_SUB = 2,
+    IR_MUL = 3,
+    IR_DIV = 4,
+    IR_REM = 5,
 
-    IR_LOAD,
-    IR_STORE,
-    IR_WRITE,
+    IR_LOAD = 6,
+    IR_STORE = 7,
+    IR_WRITE = 8,
 
-    IR_ALLOCA,
+    IR_ALLOCA = 9,
 
-    IR_CMP_EQ,
-    IR_CMP_NE,
-    IR_CMP_LT,
-    IR_CMP_LE,
-    IR_CMP_GT,
-    IR_CMP_GE,
+    IR_CMP_EQ = 10,
+    IR_CMP_NE = 11,
+    IR_CMP_LT = 12,
+    IR_CMP_LE = 13,
+    IR_CMP_GT = 14,
+    IR_CMP_GE = 15,
 
-    IR_BR,
-    IR_COND_BR,
-    IR_CALL,
-    IR_RET,
+    IR_BR = 16,
+    IR_COND_BR = 17,
+    IR_CALL = 18,
+    IR_RET = 19,
 
-    IR_PHI
+    IR_PHI = 20
 } ir_opcode_t;
 
 typedef enum
@@ -230,3 +231,6 @@ ir_constant_t *ir_constant_create_integer(int64_t value);
 ir_inst_t *ir_instruction_create(ir_opcode_t opcode);
 ir_value_t *ir_instruction_set_result(ir_inst_t *instruction, ir_type_t *type);
 void ir_block_insert_instruction(ir_block_t *block, size_t index, ir_inst_t *instruction);
+
+int ir_module_serialize(FILE *stream, const ir_module_t *module);
+ir_module_t *ir_module_deserialize(FILE *stream);

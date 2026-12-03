@@ -28,7 +28,8 @@ ir_constant_t *ir_constant_create_integer(int64_t value)
 {
     ir_constant_t *constant = ir_alloc(sizeof(ir_constant_t));
     ir_type_t *type = ir_alloc(sizeof(ir_type_t));
-    type->kind = IR_TYPE_INTLIT;
+    type->kind = IR_TYPE_INTEGER;
+    type->integer.bits = 32;
 
     constant->base.kind = IR_VALUE_CONSTANT;
     constant->base.id = ir_generate_id();
