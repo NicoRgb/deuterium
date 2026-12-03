@@ -1,4 +1,5 @@
 #include "array.h"
+#include "serialization.h"
 #include "hlir/hlir.h"
 
 #include <stdint.h>
@@ -11,6 +12,16 @@
         if ((operation) != 0)                                                                                          \
             return 1;                                                                                                  \
     } while (0)
+
+int ir_module_has_serialization_magic(const void *data, size_t size)
+{
+    if (!data || size < sizeof(uint64_t))
+        return 0;
+
+    uint64_t magic_number;
+    memcpy(&magic_number, data, sizeof(magic_number));
+    return magic_number == MAGIC_NUMBER;
+}
 
 static int write_bytes(FILE *stream, const void *data, size_t size)
 {
@@ -66,16 +77,6 @@ static int read_bool(FILE *stream, bool *value)
     *value = encoded != 0;
     return 0;
 }
-
-#define VERSION_ENCODE(major, minor, patch)                                                                            \
-    ((((uint64_t)(major) & 0xFFFFFFFFULL) << 32) | (((uint64_t)(minor) & 0xFFFFULL) << 16) |                           \
-     (((uint64_t)(patch) & 0xFFFFULL)))
-
-#define VERSION_MAJOR(ver) ((uint32_t)(((ver) >> 32) & 0xFFFFFFFFULL))
-#define VERSION_MINOR(ver) ((uint16_t)(((ver) >> 16) & 0xFFFFULL))
-#define VERSION_PATCH(ver) ((uint16_t)((ver) & 0xFFFFULL))
-
-#define MAGIC_NUMBER 0x50C7E3A6D7AAB38F
 
 static int serialize_type(FILE *stream, const ir_type_t *type)
 {
@@ -138,7 +139,35 @@ static int serialize_instruction(FILE *stream, const ir_inst_t *instruction)
         return 1;
 
     WRITE_OR_FAIL(write_u32(stream, (uint32_t)instruction->opcode));
-    WRITE_OR_FAIL(serialize_value(stream, &instruction->value));
+
+    switch (instruction->opcode)
+    {
+    case IR_ADD:
+    case IR_SUB:
+    case IR_MUL:
+    case IR_DIV:
+    case IR_REM:
+    case IR_CMP_EQ:
+    case IR_CMP_NE:
+    case IR_CMP_LT:
+    case IR_CMP_LE:
+    case IR_CMP_GT:
+    case IR_CMP_GE:
+    case IR_LOAD:
+    case IR_ALLOCA:
+    case IR_CALL:
+    case IR_PHI:
+        WRITE_OR_FAIL(serialize_value(stream, &instruction->value));
+        break;
+    case IR_STORE:
+    case IR_WRITE:
+    case IR_BR:
+    case IR_COND_BR:
+    case IR_RET:
+        break;
+    default:
+        return 1;
+    }
 
     switch (instruction->opcode)
     {
@@ -219,15 +248,18 @@ static int serialize_blocks(FILE *stream, const ir_function_t *function)
         const ir_block_t *block = function->blocks[b];
         if (!block)
             return 1;
+
         WRITE_OR_FAIL(write_u64(stream, block->id));
         WRITE_OR_FAIL(write_u64(stream, array_size(block->instructions)));
-        WRITE_OR_FAIL(write_bool(stream, block->terminator != NULL));
 
         for (size_t i = 0; i < array_size(block->instructions); i++)
             if (serialize_instruction(stream, block->instructions[i]))
                 return 1;
 
-        if (block->terminator && serialize_instruction(stream, block->terminator))
+        if (block->terminator == NULL)
+            return 1;
+
+        if (serialize_instruction(stream, block->terminator))
             return 1;
     }
     return 0;
@@ -262,7 +294,12 @@ static int serialize_function(FILE *stream, const ir_function_t *function)
     }
 
     WRITE_OR_FAIL(write_u64(stream, (uint64_t)array_size(function->blocks)));
-    return serialize_blocks(stream, function);
+    for (size_t i = 0; i < array_size(function->blocks); i++)
+    {
+        WRITE_OR_FAIL(write_u64(stream, function->blocks[i]->id));
+    }
+
+    return 0;
 }
 
 int ir_module_serialize(FILE *stream, const ir_module_t *module)
@@ -282,22 +319,25 @@ int ir_module_serialize(FILE *stream, const ir_module_t *module)
             return 1;
 
         WRITE_OR_FAIL(write_u64(stream, global->value.id));
-        WRITE_OR_FAIL(write_u32(stream, (uint32_t)global->value.kind));
         WRITE_OR_FAIL(serialize_type(stream, global->value.type));
         WRITE_OR_FAIL(write_i64(stream, global->initial_value));
     }
 
+    size_t num_blocks = 0;
+    for (size_t i = 0; i < array_size(module->functions); i++)
+        num_blocks += array_size(module->functions[i]->blocks);
+
+    WRITE_OR_FAIL(write_u64(stream, num_blocks));
+
+    for (size_t i = 0; i < array_size(module->functions); i++)
+        if (!module->functions[i] || serialize_blocks(stream, module->functions[i]))
+            return 1;
+
     WRITE_OR_FAIL(write_u64(stream, array_size(module->functions)));
+
     for (size_t i = 0; i < array_size(module->functions); i++)
         if (!module->functions[i] || serialize_function(stream, module->functions[i]))
             return 1;
 
     return 0;
-}
-
-ir_module_t *ir_module_deserialize(FILE *stream)
-{
-    (void)stream;
-    // TODO: read the binary IR format and rebuild pointer references.
-    return NULL;
 }

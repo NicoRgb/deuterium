@@ -24,6 +24,19 @@ ir_value_id_t ir_generate_id(void)
     return current_ir_id++;
 }
 
+ir_allocation_mark_t ir_allocation_mark(void)
+{
+    Arena_Mark mark = arena_snapshot(&ir_arena);
+    return (ir_allocation_mark_t){.region = mark.region, .count = mark.count, .next_value_id = current_ir_id};
+}
+
+void ir_allocation_rewind(ir_allocation_mark_t mark)
+{
+    Arena_Mark arena_mark = {.region = mark.region, .count = mark.count};
+    arena_rewind(&ir_arena, arena_mark);
+    current_ir_id = mark.next_value_id;
+}
+
 ir_constant_t *ir_constant_create_integer(int64_t value)
 {
     ir_constant_t *constant = ir_alloc(sizeof(ir_constant_t));

@@ -29,7 +29,7 @@ compiler_config_t *get_global_config(void)
     return config_initialized ? &g_config : NULL;
 }
 
-static char *read_file(const char *filepath)
+static char *read_file(const char *filepath, size_t *out_size)
 {
     FILE *file = fopen(filepath, "rb");
     if (!file)
@@ -77,6 +77,7 @@ static char *read_file(const char *filepath)
         return NULL;
     }
     content[size] = '\0';
+    *out_size = size;
 
     if (fclose(file) != 0)
     {
@@ -121,11 +122,79 @@ static void debug_print_ir(ir_module_t *module)
     printer_set_stream(NULL);
 }
 
-static int compile_unit(const char *filepath, const char *content, FILE *assembly_output)
+static ir_module_t *deserialize_buffer(const char *filepath, const char *content, size_t content_size)
 {
-    size_t source_size = strlen(content);
-    log_info("compiling '%s'", filepath);
-    log_debug("loaded %zu bytes from '%s'", source_size, filepath);
+    FILE *stream = tmpfile();
+    if (!stream)
+    {
+        log_error("cannot create temporary input stream for '%s': %s", filepath, strerror(errno));
+        return NULL;
+    }
+
+    if (fwrite(content, 1, content_size, stream) != content_size || fseek(stream, 0, SEEK_SET) != 0)
+    {
+        log_error("cannot prepare serialized HLIR input '%s'", filepath);
+        fclose(stream);
+        return NULL;
+    }
+
+    ir_module_t *module = ir_module_deserialize(stream);
+    fclose(stream);
+    if (!module)
+        log_error("'%s' has the HLIR magic number but is not a supported serialized module", filepath);
+    return module;
+}
+
+static int report_input_verification(ir_module_t *module, const char *filepath)
+{
+    hlir_diagnostics_t diagnostics;
+    hlir_diagnostics_init(&diagnostics);
+    hlir_severity_t verification = verify_hlir(module, &diagnostics);
+    for (size_t i = 0; i < array_size(diagnostics.items); i++)
+    {
+        const hlir_diagnostic_t *diagnostic = &diagnostics.items[i];
+        if (diagnostic->severity == HLIR_SEVERITY_WARNING)
+            log_warn("HLIR verifier for '%s': %s", filepath, diagnostic->message);
+        else if (diagnostic->severity == HLIR_SEVERITY_ERROR || diagnostic->severity == HLIR_SEVERITY_FATAL)
+            log_error("HLIR verifier for '%s': %s", filepath, diagnostic->message);
+    }
+    hlir_diagnostics_free(&diagnostics);
+    return verification < HLIR_SEVERITY_ERROR;
+}
+
+static int compile_unit(const char *filepath, const char *content, size_t content_size, FILE *compiler_output)
+{
+    log_info("processing '%s'", filepath);
+    log_debug("loaded %zu bytes from '%s'", content_size, filepath);
+
+    if (ir_module_has_serialization_magic(content, content_size))
+    {
+        ir_module_t *module = deserialize_buffer(filepath, content, content_size);
+        if (!module)
+            return 0;
+        if (!report_input_verification(module, filepath))
+            return 0;
+
+        if (g_config.mode == COMPILER_MODE_HLIR)
+        {
+            if (ir_module_serialize(compiler_output, module))
+            {
+                log_error("failed to write serialized HLIR for '%s'", filepath);
+                return 0;
+            }
+        }
+        else
+        {
+            log_info("generating x86-64 assembly from HLIR");
+            x86_64_assembly_print_to(compiler_output, module);
+            if (ferror(compiler_output))
+            {
+                log_error("failed while generating assembly for '%s'", filepath);
+                return 0;
+            }
+        }
+        return 1;
+    }
 
     init_errors(filepath, content);
     init_lexer();
@@ -184,13 +253,25 @@ static int compile_unit(const char *filepath, const char *content, FILE *assembl
     ASSERT_MSG(verification < HLIR_SEVERITY_ERROR, "compiler generated invalid HLIR");
     hlir_diagnostics_free(&diagnostics);
 
-    log_info("generating x86-64 assembly");
-    x86_64_assembly_print_to(assembly_output, module);
-    if (ferror(assembly_output))
+    if (g_config.mode == COMPILER_MODE_HLIR)
     {
-        log_error("failed while generating assembly for '%s'", filepath);
-        free_scopes();
-        return 0;
+        if (ir_module_serialize(compiler_output, module))
+        {
+            log_error("failed to write serialized HLIR for '%s'", filepath);
+            free_scopes();
+            return 0;
+        }
+    }
+    else
+    {
+        log_info("generating x86-64 assembly");
+        x86_64_assembly_print_to(compiler_output, module);
+        if (ferror(compiler_output))
+        {
+            log_error("failed while generating assembly for '%s'", filepath);
+            free_scopes();
+            return 0;
+        }
     }
 
     free_scopes();
@@ -303,9 +384,12 @@ int main(int argc, char *argv[])
 
     size_t input_count = array_size(g_config.infiles);
     char **contents = calloc(input_count, sizeof(*contents));
-    if (!contents)
+    size_t *content_sizes = calloc(input_count, sizeof(*content_sizes));
+    if (!contents || !content_sizes)
     {
         log_error("cannot allocate input file list");
+        free(contents);
+        free(content_sizes);
         free_argument_config(&g_config);
         return EXIT_FAILURE;
     }
@@ -320,16 +404,16 @@ int main(int argc, char *argv[])
             break;
         }
 
-        contents[i] = read_file(g_config.infiles[i]);
+        contents[i] = read_file(g_config.infiles[i], &content_sizes[i]);
         if (!contents[i])
             success = 0;
     }
 
-    FILE *assembly = NULL;
+    FILE *compiler_output = NULL;
     if (success)
     {
-        assembly = tmpfile();
-        if (!assembly)
+        compiler_output = tmpfile();
+        if (!compiler_output)
         {
             log_error("cannot create temporary output stream: %s", strerror(errno));
             success = 0;
@@ -337,11 +421,12 @@ int main(int argc, char *argv[])
     }
 
     for (size_t i = 0; success && i < input_count; ++i)
-        success = compile_unit(g_config.infiles[i], contents[i], assembly);
+        success = compile_unit(g_config.infiles[i], contents[i], content_sizes[i], compiler_output);
 
     FILE *destination = NULL;
     int close_destination = 0;
-    if (success && g_config.mode == COMPILER_MODE_ASSEMBLY)
+    int file_output_mode = g_config.mode == COMPILER_MODE_ASSEMBLY || g_config.mode == COMPILER_MODE_HLIR;
+    if (success && file_output_mode)
     {
         if (strcmp(g_config.outfile, "-") == 0)
             destination = stdout;
@@ -358,16 +443,17 @@ int main(int argc, char *argv[])
         }
     }
 
-    if (success && g_config.mode == COMPILER_MODE_ASSEMBLY &&
-        (fflush(assembly) != 0 || fseek(assembly, 0, SEEK_SET) != 0 || !copy_stream(assembly, destination)))
+    if (success && file_output_mode &&
+        (fflush(compiler_output) != 0 || fseek(compiler_output, 0, SEEK_SET) != 0 ||
+         !copy_stream(compiler_output, destination)))
     {
-        log_error("failed while writing assembly output");
+        log_error("failed while writing output");
         success = 0;
     }
 
-    if (success && g_config.mode == COMPILER_MODE_ASSEMBLY && !close_destination && fflush(destination) != 0)
+    if (success && file_output_mode && !close_destination && fflush(destination) != 0)
     {
-        log_error("failed while writing assembly to standard output");
+        log_error("failed while writing to standard output");
         success = 0;
     }
 
@@ -384,18 +470,25 @@ int main(int argc, char *argv[])
             success = 0;
         }
         else
-            success = invoke_gnu_toolchain(assembly, g_config.cc, g_config.outfile,
+            success = invoke_gnu_toolchain(compiler_output, g_config.cc, g_config.outfile,
                                            g_config.mode == COMPILER_MODE_COMPILE);
     }
-    if (assembly)
-        fclose(assembly);
+    if (compiler_output)
+        fclose(compiler_output);
     for (size_t i = 0; i < input_count; ++i)
         free(contents[i]);
     free(contents);
+    free(content_sizes);
     free_argument_config(&g_config);
 
     if (success)
-        log_info("wrote %s to '%s'", g_config.mode == COMPILER_MODE_ASSEMBLY ? "assembly" : "executable",
-                 g_config.outfile);
+    {
+        const char *output_kind = "executable";
+        if (g_config.mode == COMPILER_MODE_ASSEMBLY)
+            output_kind = "assembly";
+        else if (g_config.mode == COMPILER_MODE_HLIR)
+            output_kind = "HLIR";
+        log_info("wrote %s to '%s'", output_kind, g_config.outfile);
+    }
     return success ? EXIT_SUCCESS : EXIT_FAILURE;
 }

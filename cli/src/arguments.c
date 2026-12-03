@@ -16,14 +16,15 @@ static const char *program_name(int argc, char *argv[])
 void print_usage(FILE *stream, const char *name)
 {
     fprintf(stream,
-            "Usage: %s [options] <source.c>...\n"
-            "Compile source files and link an executable with the GNU toolchain.\n\n"
+            "Usage: %s [options] <input.c|input.hlir>...\n"
+            "Compile C source or serialized HLIR and link an executable with the GNU toolchain.\n\n"
             "Options:\n"
             "  -h, --help               Show this help and exit\n"
             "  -V, --version            Show version information and exit\n"
             "  -o, --output FILE        Write executable or assembly to FILE (default: a.out)\n"
             "  -c                       Assemble to an object file without linking (default: a.o)\n"
             "  -S, -a, --emit-assembly  Emit assembly instead of invoking the linker\n"
+            "      --emit-hlir         Write serialized HLIR instead of assembly or an executable\n"
             "      --cc PROGRAM         GNU-compatible compiler driver (default: cc)\n"
             "  -q, --quiet              Show errors only\n"
             "  -v, --verbose            Show compilation progress\n"
@@ -167,6 +168,8 @@ int parse_arguments(int argc, char *argv[], compiler_config_t *out_config)
             }
             else if (option_length == 15 && strncmp(arg, "--emit-assembly", option_length) == 0)
                 out_config->mode = COMPILER_MODE_ASSEMBLY;
+            else if (option_length == 11 && strncmp(arg, "--emit-hlir", option_length) == 0)
+                out_config->mode = COMPILER_MODE_HLIR;
             else if (option_length == 11 && strncmp(arg, "--log-level", option_length) == 0)
             {
                 if (!option_value(argc, argv, &i, attached, &value, "--log-level", name) ||
@@ -231,8 +234,17 @@ int parse_arguments(int argc, char *argv[], compiler_config_t *out_config)
 
     if (out_config->mode == COMPILER_MODE_OBJECT && !out_config->output_specified)
         out_config->outfile = "a.o";
+    else if (out_config->mode == COMPILER_MODE_HLIR && !out_config->output_specified)
+        out_config->outfile = "a.hlir";
 
-    if ((out_config->mode == COMPILER_MODE_COMPILE || out_config->mode == COMPILER_MODE_ASSEMBLY) &&
+    if (out_config->mode == COMPILER_MODE_HLIR && array_size(out_config->infiles) > 1)
+    {
+        fprintf(stderr, "%s: --emit-hlir accepts one input file at a time\n", name);
+        return 0;
+    }
+
+    if ((out_config->mode == COMPILER_MODE_COMPILE || out_config->mode == COMPILER_MODE_ASSEMBLY ||
+         out_config->mode == COMPILER_MODE_HLIR) &&
         array_size(out_config->infiles) == 0)
     {
         fprintf(stderr, "%s: no input files\n", name);

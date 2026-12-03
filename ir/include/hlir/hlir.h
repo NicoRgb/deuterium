@@ -87,6 +87,13 @@ typedef enum
 typedef uint64_t ir_value_id_t;
 typedef uint64_t ir_block_id_t;
 
+typedef struct
+{
+    void *region;
+    size_t count;
+    ir_value_id_t next_value_id;
+} ir_allocation_mark_t;
+
 typedef struct ir_value
 {
     ir_value_id_t id;
@@ -227,6 +234,8 @@ void ssa_pass(ir_module_t *module);
 
 void *ir_alloc(size_t size);
 ir_value_id_t ir_generate_id(void);
+ir_allocation_mark_t ir_allocation_mark(void);
+void ir_allocation_rewind(ir_allocation_mark_t mark);
 ir_constant_t *ir_constant_create_integer(int64_t value);
 ir_inst_t *ir_instruction_create(ir_opcode_t opcode);
 ir_value_t *ir_instruction_set_result(ir_inst_t *instruction, ir_type_t *type);
@@ -234,3 +243,4 @@ void ir_block_insert_instruction(ir_block_t *block, size_t index, ir_inst_t *ins
 
 int ir_module_serialize(FILE *stream, const ir_module_t *module);
 ir_module_t *ir_module_deserialize(FILE *stream);
+int ir_module_has_serialization_magic(const void *data, size_t size);
