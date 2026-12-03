@@ -63,8 +63,8 @@ typedef struct
         }                                                                                                         \
         ASSERT(metadata->size <= metadata->capacity);                                                             \
                                                                                                                   \
-        size_t index = metadata->size++;                                                                          \
-        array[index] = element;                                                                                   \
+        size_t _index = metadata->size++;                                                                          \
+        array[_index] = element;                                                                                   \
     } while (0)
 
 #define array_clear(array)                                                                                    \
@@ -90,6 +90,10 @@ typedef struct
 #define foreach(array, it) for (size_t _i = 0;                                     \
                                 _i < array_size(array) && ((it) = (array)[_i], 1); \
                                 ++_i)
+
+#define foreach_nested(array, it, index) for (size_t _i ## index = 0;                                     \
+                                _i ## index < array_size(array) && ((it) = (array)[_i ## index], 1); \
+                                ++_i ## index)
 
 #define static_array_t(type) type *
 #define NULL_ARRAY NULL

@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.21)
 
 project(deuterium VERSION 0.1.0 LANGUAGES C)
 
-option(BUILD_TESTING "Build project test executables" OFF)
+option(DEUTERIUM_BUILD_TESTING "Build project test executables" OFF)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -39,7 +39,9 @@ target_include_directories(deuterium_frontend PUBLIC
 target_link_libraries(deuterium_frontend PUBLIC deuterium_ir deuterium_common)
 deuterium_enable_warnings(deuterium_frontend)
 
-add_library(deuterium_x86_64 STATIC targets/x86_64/src/x86_64-generator.c)
+file(GLOB_RECURSE DEUTERIUM_X86_64_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/targets/x86_64/src/*.c")
+add_library(deuterium_x86_64 STATIC ${DEUTERIUM_X86_64_SOURCES})
 target_include_directories(deuterium_x86_64 PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/targets/x86_64/include")
 target_link_libraries(deuterium_x86_64 PUBLIC deuterium_ir deuterium_common)
