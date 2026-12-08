@@ -1,4 +1,5 @@
  - move symbol map from hlir.h into frontend
+ - better way to save rdx:rax for idiv
  - AST validator
 
  - implement own arena allocator

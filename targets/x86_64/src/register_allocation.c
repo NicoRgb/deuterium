@@ -103,7 +103,22 @@ static void sort_by_end(array_t(x86_64_live_interval_t) intervals)
     }
 }
 
-static x86_64_vreg_t binary_lhs_for_result(const x86_64_function_t *function, x86_64_vreg_t result)
+static bool function_uses_division(const x86_64_function_t *function)
+{
+    x86_64_label_t *label;
+    foreach (function->labels, label)
+    {
+        x86_64_inst_t *inst;
+        foreach_nested(label->instructions, inst, 1)
+        {
+            if (inst->instruction == X86_64_INST_DIV || inst->instruction == X86_64_INST_REM)
+                return true;
+        }
+    }
+    return false;
+}
+
+static x86_64_vreg_t binary_rhs_for_result(const x86_64_function_t *function, x86_64_vreg_t result)
 {
     x86_64_label_t *label;
     foreach (function->labels, label)
@@ -118,8 +133,8 @@ static x86_64_vreg_t binary_lhs_for_result(const x86_64_function_t *function, x8
             case X86_64_INST_MUL:
             case X86_64_INST_DIV:
             case X86_64_INST_REM:
-                if (inst->binary.result == result && inst->binary.lhs->kind == X86_64_VALUE_KIND_VREG)
-                    return inst->binary.lhs->vreg;
+                if (inst->binary.result == result && inst->binary.rhs->kind == X86_64_VALUE_KIND_VREG)
+                    return inst->binary.rhs->vreg;
                 break;
             case X86_64_INST_RET:
             case X86_64_INST_MOV:
@@ -141,32 +156,39 @@ static void assign_locations(x86_64_register_allocation_t *allocation)
     array_create(x86_64_live_interval_t, active);
     bitmap_t free_registers;
     bitmap_init(&free_registers, X86_64_REG_COUNT, true);
+    if (function_uses_division(allocation->function))
+    {
+        // Signed division uses RAX and RDX as implicit inputs and outputs.
+        bitmap_clear(&free_registers, X86_64_REG_RAX);
+        bitmap_clear(&free_registers, X86_64_REG_RDX);
+    }
 
     for (size_t next = 0; next < array_size(allocation->intervals); ++next)
     {
         x86_64_live_interval_t *interval = &allocation->intervals[next];
 
-        /* A two-address result can reuse lhs's register when lhs dies here. */
-        x86_64_vreg_t tied_lhs = binary_lhs_for_result(allocation->function, interval->vreg);
-        bool reused_lhs_register = false;
-        if (tied_lhs != X86_64_VREG_INVALID)
+        /* The second operand is the two-address destination, so the result can reuse its register. */
+        x86_64_vreg_t tied_rhs = binary_rhs_for_result(allocation->function, interval->vreg);
+        bool reused_rhs_register = false;
+        if (tied_rhs != X86_64_VREG_INVALID)
         {
             for (size_t i = 0; i < array_size(allocation->intervals); ++i)
             {
-                x86_64_live_interval_t *lhs = &allocation->intervals[i];
-                if (lhs->vreg == tied_lhs && lhs->end == interval->start && lhs->location == X86_64_LOCATION_REGISTER)
+                x86_64_live_interval_t *rhs = &allocation->intervals[i];
+                if (rhs->vreg == tied_rhs && rhs->end == interval->start &&
+                    rhs->location == X86_64_LOCATION_REGISTER)
                 {
                     interval->location = X86_64_LOCATION_REGISTER;
-                    interval->assigned.reg = lhs->assigned.reg;
+                    interval->assigned.reg = rhs->assigned.reg;
 
-                    /* Transfer active ownership: the result now occupies lhs's register. */
+                    /* Transfer active ownership: the result now occupies rhs's register. */
                     for (size_t active_index = 0; active_index < array_size(active); ++active_index)
                     {
-                        if (active[active_index].vreg == tied_lhs)
+                        if (active[active_index].vreg == tied_rhs)
                         {
                             active[active_index] = *interval;
                             sort_by_end(active);
-                            reused_lhs_register = true;
+                            reused_rhs_register = true;
                             break;
                         }
                     }
@@ -174,7 +196,7 @@ static void assign_locations(x86_64_register_allocation_t *allocation)
                 }
             }
 
-            if (reused_lhs_register)
+            if (reused_rhs_register)
                 continue;
         }
 
@@ -243,17 +265,17 @@ static void insert_two_address_moves(x86_64_register_allocation_t *allocation)
             case X86_64_INST_MUL:
             case X86_64_INST_DIV:
             case X86_64_INST_REM:
-                if (inst->binary.lhs->kind == X86_64_VALUE_KIND_CONSTANT)
+                if (inst->binary.rhs->kind == X86_64_VALUE_KIND_CONSTANT)
                     ++move_count;
-                else if (inst->binary.lhs->kind == X86_64_VALUE_KIND_VREG)
+                else if (inst->binary.rhs->kind == X86_64_VALUE_KIND_VREG)
                 {
-                    const x86_64_live_interval_t *lhs = x86_64_find_interval(allocation, inst->binary.lhs->vreg);
+                    const x86_64_live_interval_t *rhs = x86_64_find_interval(allocation, inst->binary.rhs->vreg);
                     const x86_64_live_interval_t *result = x86_64_find_interval(allocation, inst->binary.result);
-                    ASSERT(lhs && result);
-                    if (lhs->location != result->location ||
-                        (lhs->location == X86_64_LOCATION_REGISTER && lhs->assigned.reg != result->assigned.reg) ||
-                        (lhs->location == X86_64_LOCATION_STACK &&
-                         lhs->assigned.stack_slot != result->assigned.stack_slot))
+                    ASSERT(rhs && result);
+                    if (rhs->location != result->location ||
+                        (rhs->location == X86_64_LOCATION_REGISTER && rhs->assigned.reg != result->assigned.reg) ||
+                        (rhs->location == X86_64_LOCATION_STACK &&
+                         rhs->assigned.stack_slot != result->assigned.stack_slot))
                         move_count++;
                 }
                 else
@@ -282,40 +304,40 @@ static void insert_two_address_moves(x86_64_register_allocation_t *allocation)
             case X86_64_INST_MUL:
             case X86_64_INST_DIV:
             case X86_64_INST_REM:
-                if (inst->binary.lhs->kind == X86_64_VALUE_KIND_CONSTANT)
+                if (inst->binary.rhs->kind == X86_64_VALUE_KIND_CONSTANT)
                 {
                     x86_64_inst_t *move = x86_64_asm_alloc(sizeof(*move));
                     move->instruction = X86_64_INST_MOV;
                     move->mov.destination.kind = X86_64_LOCATION_VREG;
                     move->mov.destination.value.vreg = inst->binary.result;
-                    move->mov.value = inst->binary.lhs;
+                    move->mov.value = inst->binary.rhs;
                     static_array_push(rewritten, move);
 
                     x86_64_value_t *result_value = x86_64_asm_alloc(sizeof(*result_value));
                     result_value->kind = X86_64_VALUE_KIND_VREG;
                     result_value->vreg = inst->binary.result;
-                    inst->binary.lhs = result_value;
+                    inst->binary.rhs = result_value;
                 }
-                else if (inst->binary.lhs->kind == X86_64_VALUE_KIND_VREG)
+                else if (inst->binary.rhs->kind == X86_64_VALUE_KIND_VREG)
                 {
-                    const x86_64_live_interval_t *lhs = x86_64_find_interval(allocation, inst->binary.lhs->vreg);
+                    const x86_64_live_interval_t *rhs = x86_64_find_interval(allocation, inst->binary.rhs->vreg);
                     const x86_64_live_interval_t *result = x86_64_find_interval(allocation, inst->binary.result);
-                    bool same = lhs->location == result->location &&
-                                (lhs->location == X86_64_LOCATION_REGISTER
-                                     ? lhs->assigned.reg == result->assigned.reg
-                                     : lhs->assigned.stack_slot == result->assigned.stack_slot);
+                    bool same = rhs->location == result->location &&
+                                (rhs->location == X86_64_LOCATION_REGISTER
+                                     ? rhs->assigned.reg == result->assigned.reg
+                                     : rhs->assigned.stack_slot == result->assigned.stack_slot);
                     if (!same)
                     {
                         x86_64_inst_t *move = x86_64_asm_alloc(sizeof(*move));
                         move->instruction = X86_64_INST_MOV;
                         move->mov.destination.kind = X86_64_LOCATION_VREG;
                         move->mov.destination.value.vreg = inst->binary.result;
-                        move->mov.value = inst->binary.lhs;
+                        move->mov.value = inst->binary.rhs;
                         static_array_push(rewritten, move);
                         x86_64_value_t *result_value = x86_64_asm_alloc(sizeof(*result_value));
                         result_value->kind = X86_64_VALUE_KIND_VREG;
                         result_value->vreg = inst->binary.result;
-                        inst->binary.lhs = result_value;
+                        inst->binary.rhs = result_value;
                     }
                 }
                 else
